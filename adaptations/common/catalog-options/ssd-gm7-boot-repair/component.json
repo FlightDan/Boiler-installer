@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "ssd:gm7-boot-repair",
+  "name": {
+    "en": "Predator GM7 1TB SSD boot repair (reviewed destination)",
+    "zh": "Predator GM7 1TB SSD 启动修复（已确认目标）"
+  },
+  "category": "hardware",
+  "description": {
+    "en": "Existing installer option; availability and execution are determined by the installer.",
+    "zh": "现有安装器选项；可用性和执行由安装器决定。"
+  },
+  "applicability": {
+    "hardware": "Predator GM7 SSD; physical target identity must match."
+  },
+  "references": [
+    "common/ssd/acer/gm7/components.toon"
+  ],
+  "installation": {
+    "kind": "installer-option",
+    "group": "repairs",
+    "default": false,
+    "dependencies": [
+      "core:maintenance"
+    ]
+  },
+  "tests": []
+}

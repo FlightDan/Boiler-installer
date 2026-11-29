@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 from protocol import compatible, device_advisory, resolve_plan, validate_package, validate_manifest
 from protocol.fetch import _cache_lock, cached_index, fetch_index, fetch_package
-from protocol.manifest import confined, load_json, relative_path, _decode_json, MAX_MANIFEST
+from protocol.manifest import confined, load_json, relative_path, _decode_json, _validate_staged_package, MAX_MANIFEST
 from .engine import Engine, MaintenanceError, _json_write, _read
 
 
@@ -335,7 +335,7 @@ def _authenticated_payload(package_dir, manifest_sha256, staging_parent):
                     outgoing.write(block)
             if written != entry['size'] or digest.hexdigest() != entry['sha256']:
                 raise UpdateError('Authenticated package file changed while staging')
-        validate_package(snapshot, expected_manifest_sha256=manifest_sha256)
+        _validate_staged_package(snapshot, manifest_bytes, expected_manifest_sha256=manifest_sha256)
         yield snapshot
 
 

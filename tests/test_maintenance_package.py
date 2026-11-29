@@ -48,7 +48,8 @@ class MaintenancePackageTests(unittest.TestCase):
         self.commit = self.commit_sources()
 
     def git(self, *args):
-        return subprocess.check_output(['git', '-C', str(self.source), *args], stderr=subprocess.PIPE).decode().strip()
+        from scripts.trusted_git import resolve_git_executable
+        return subprocess.check_output([resolve_git_executable(), '-C', str(self.source), *args], stderr=subprocess.PIPE).decode().strip()
 
     def commit_sources(self):
         self.git('add', '.')

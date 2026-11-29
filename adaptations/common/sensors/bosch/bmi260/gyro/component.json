@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "resource:bmi260-gyro",
+  "name": {
+    "en": "Bosch BMI260 gyroscope",
+    "zh": "Bosch BMI260 陀螺仪"
+  },
+  "category": "hardware",
+  "description": {
+    "en": "Source record; runtime integration and hardware acceptance are separate.",
+    "zh": "源码记录；运行时接入和硬件验收分别确认。"
+  },
+  "applicability": {
+    "source": "common/sensors/bosch/bmi260/gyro/source.toon"
+  },
+  "references": [
+    "common/sensors/bosch/bmi260/gyro/source.toon"
+  ],
+  "installation": {
+    "kind": "source-only"
+  },
+  "tests": []
+}

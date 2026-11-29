@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 namespace OxpInstaller;
 
-public sealed record InstallationRequest(InstallationTargetKind Kind, string Source, bool Prepared, SelectedOptions? Options = null, PartitionSelection? PlannedPartition = null, bool Physical = false, bool UpgradeTo310 = false, RefindChoice? Refind = null, string? InitialDeckPassword = null, bool MakeDefaultBoot = false, string Mode = "custom", string? ExpectedSourceSha256 = null, OfficialSourceBinding? OfficialSource = null, bool CleanupTemporaryFiles = false, bool? UseVirtualizationAcceleration = null);
+public sealed record InstallationRequest(InstallationTargetKind Kind, string Source, bool Prepared, SelectedOptions? Options = null, PartitionSelection? PlannedPartition = null, bool Physical = false, bool UpgradeTo310 = false, RefindChoice? Refind = null, string? InitialDeckPassword = null, bool MakeDefaultBoot = false, string Mode = "custom", string? ExpectedSourceSha256 = null, OfficialSourceBinding? OfficialSource = null, bool CleanupTemporaryFiles = false, bool? UseVirtualizationAcceleration = null, ReviewedSourceBinding? ReviewedSource = null);
 public sealed record InstallationProgress(string Stage, string Message, double? Percent = null, string? Step = null, string? FailureType = null);
 public sealed record InstallationSession(int Schema, string Id, InstallationTargetKind Kind, string Source, bool Prepared,
     string Status, string Stage, string? Deployment, string? Error, DateTime UpdatedUtc, SelectedOptions? Options = null, bool Physical = false, RefindChoice? Refind = null, bool MakeDefaultBoot = false,
@@ -82,8 +82,18 @@ public static partial class InstallationController
     {
         if (request.Mode is not ("custom" or "vanilla" or "imported" or "local")) throw new IOException("Unknown installation mode.");
         if (request.Mode == "imported" && request.UpgradeTo310) throw new IOException("Imported images cannot be silently upgraded.");
+        if (request.ExpectedSourceSha256 != null && !Regex.IsMatch(request.ExpectedSourceSha256, "^[0-9a-f]{64}$"))
+            throw new IOException("Invalid reviewed source image SHA-256.");
+        if (request.ReviewedSource != null)
+        {
+            BoilerImage.ValidateReviewedBinding(request.ReviewedSource);
+            if (!string.Equals(Path.GetFullPath(InputDiscovery.SafePath(request.Source)), Path.GetFullPath(InputDiscovery.SafePath(request.ReviewedSource.Path)), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Reviewed source path differs from installation request.");
+            if (request.ExpectedSourceSha256 != null && request.ExpectedSourceSha256 != request.ReviewedSource.Sha256)
+                throw new IOException("Reviewed source SHA-256 bindings disagree.");
+        }
         if (request.Mode == "local" && (!request.UpgradeTo310 || request.Prepared || request.OfficialSource == null
-            || !Regex.IsMatch(request.ExpectedSourceSha256 ?? "", "^[0-9a-f]{64}$")))
+            || !Regex.IsMatch(request.ExpectedSourceSha256 ?? request.ReviewedSource?.Sha256 ?? "", "^[0-9a-f]{64}$")))
             throw new IOException(PartitionInventory.L("本地安装需要检查并确认官方恢复镜像和 SteamOS 3.10 系统镜像两个文件。", "Local installation requires reviewed official recovery and SteamOS 3.10 system image files."));
         if (request.OfficialSource != null)
         {
@@ -116,19 +126,21 @@ public static partial class InstallationController
         else if (request.InitialDeckPassword != null) throw new IOException("A deck password was supplied while password setup is disabled.");
         if (request.Refind != null) RefindInstallation.Validate(request.Refind, request.PlannedPartition);
         if (!Enum.IsDefined(request.Kind)) throw new IOException("请选择安装位置。");
-        if (string.IsNullOrWhiteSpace(request.Source) || !File.Exists(request.Source)) throw new IOException("请选择存在的系统镜像。");
+        var validationSource = request.ReviewedSource is { SnapshotPath: string stagedSource } && request.ReviewedSource.HasValidSnapshot()
+            ? stagedSource : request.Source;
+        if (string.IsNullOrWhiteSpace(validationSource) || !File.Exists(validationSource)) throw new IOException("请选择存在的系统镜像。");
         if (request.Prepared)
         {
-            using var image = new PreparedDiskImage(request.Source);
+            using var image = new PreparedDiskImage(validationSource);
             if (image.Layout.Size != Capacity) throw new IOException("演练需要本工具生成的 80 GiB 预部署镜像。");
         }
-        else if (request.Mode == "imported") BoilerImage.ValidateSelection(request.Source);
-        else RecoveryImage.ValidateSelection(request.Source);
+        else if (request.Mode == "imported") BoilerImage.ValidateSelection(validationSource);
+        else RecoveryImage.ValidateSelection(validationSource);
         if (!request.Prepared && request.UpgradeTo310 && request.OfficialSource == null) OfficialSystem.RequirePreparedSource();
         Directory.CreateDirectory(Work);
-        MediaSpace.RequireAvailable(Work, request.Mode == "imported"
-            ? BoilerImage.WorkspaceBudget(request.Source, request.Physical)
-            : MediaSpace.InstallationBudget(request.Physical, request.Prepared));
+        MediaSpace.RequireAvailable(Work, MediaSpace.WorkspaceRequirement(request.Source, request.Physical, request.Prepared,
+            request.Mode == "imported", request.ReviewedSource,
+            !request.Prepared && request.UpgradeTo310 ? request.OfficialSource?.Path : null, request.OfficialSource));
     }
     public static async Task<InstallationSession> RunAsync(InstallationRequest request, Action<InstallationProgress> report, Action<string> log,
         CancellationToken token, Action<InstallationSession>? created = null)
@@ -187,12 +199,16 @@ public static partial class InstallationController
         Directory.CreateDirectory(Work);
         var id = Guid.NewGuid().ToString("N"); var directory = Path.Combine(Work, "install-session-" + id); Directory.CreateDirectory(directory);
         using var temporaryScope = InstallationTemporaryFiles.UseSession(directory);
-        var snapshot = await BoilerImage.SnapshotAsync(request.Source, directory, token);
+        using var snapshot = await BoilerImage.SnapshotAsync(request.Source, directory, token, request.ReviewedSource);
         if (request.ExpectedSourceSha256 != null && snapshot.Sha256 != request.ExpectedSourceSha256)
         {
             ImageImportStreams.RemoveOwned(snapshot.Path);
             throw new IOException("Source image changed after review; inspect and confirm again.");
         }
+        var expectedSource = request.ExpectedSourceSha256 ?? request.ReviewedSource?.Sha256;
+        using var copiedSourceLease = !snapshot.HasLease && expectedSource != null
+            ? await SourceSnapshot.VerifyOwnedAsync(snapshot.Path, request.ReviewedSource?.Length ?? new FileInfo(snapshot.Path).Length, expectedSource, token)
+            : null;
         request = request with { Source = snapshot.Path };
         var journal = Path.Combine(directory, "session.json");
         using var sessionLease = LeaseSession(directory);
@@ -351,7 +367,8 @@ public static partial class InstallationController
             if (request.Physical)
             {
                 Phase("preparing", PartitionInventory.L("正在按所选容量调整 SteamOS 数据空间…", "Preparing SteamOS data space for the selected capacity…"), "01.06");
-                image = await PreparedCapacity.ExpandAsync(image, directory, request.PlannedPartition!.Capacity, log, token);
+                image = await PreparedCapacity.ExpandAsync(image, directory, request.PlannedPartition!.Capacity, log, token,
+                    preserveInput: string.Equals(Path.GetFullPath(image), Path.GetFullPath(snapshot.Path), StringComparison.OrdinalIgnoreCase));
             }
             if (ssdSelected)
             {
@@ -366,10 +383,17 @@ public static partial class InstallationController
             if (request.Mode == "local")
             {
                 using var localPlan = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "install-plan-A.json"), token));
+                var officialMetaPath = Path.Combine(directory, "official-source.json");
+                string? officialSha = request.OfficialSource?.Sha256;
+                if (officialSha == null && File.Exists(officialMetaPath))
+                {
+                    using var officialDoc = JsonDocument.Parse(await File.ReadAllTextAsync(officialMetaPath, token));
+                    if (officialDoc.RootElement.TryGetProperty("sha256", out var shaProp)) officialSha = shaProp.GetString();
+                }
                 exportPlan = JsonSerializer.SerializeToElement(new { schema_version = 1, kind = "InstallPlan", mode = "vanilla", source_mode = "local",
                     components = Array.Empty<object>(), steam_dns = localPlan.RootElement.GetProperty("steam_dns"),
                     upgrade_to_310 = true, build_version = ReleaseInfo.DisplayVersion,
-                    source_sha256 = request.ExpectedSourceSha256, official_source_sha256 = request.OfficialSource!.Sha256 });
+                    source_sha256 = snapshot.Sha256, official_source_sha256 = officialSha });
             }
             else if (request.Mode == "imported")
                 exportPlan = importedManifest is { } importedMetadata && importedMetadata.TryGetProperty("install_plan", out var prior)

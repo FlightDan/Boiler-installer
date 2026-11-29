@@ -224,8 +224,10 @@ class ModelEfiTests(unittest.TestCase):
         with mock.patch.object(m,'Store',return_value=store), mock.patch.object(m.os.path,'lexists',return_value=True), \
              mock.patch.object(b,'_directory',side_effect=_private_directory_fixture), \
              mock.patch.object(b,'_snapshot',return_value=applied), \
-             mock.patch.object(m,'validate_model_handoff',return_value=(bound,{'record_sha256':b.digest(model_record)},model_bytes)):
-            self.assertTrue(m._ssd_projection(Path('fixture'),CONTEXT,bound,model_record,b._decode(applied['efi'])))
+             mock.patch.object(m,'validate_model_handoff',return_value=(bound,{'record_sha256':b.digest(model_record)},model_bytes)) as handoff_check:
+            allowed={'split-lock'}
+            self.assertTrue(m._ssd_projection(Path('fixture'),CONTEXT,bound,model_record,b._decode(applied['efi']),activation_components=allowed))
+            self.assertEqual(handoff_check.call_args.kwargs['activation_components'],allowed)
             record['status']='restored'
             self.assertFalse(m._ssd_projection(Path('fixture'),CONTEXT,bound,model_record,b._decode(applied['efi'])))
 

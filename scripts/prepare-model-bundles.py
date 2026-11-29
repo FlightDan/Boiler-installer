@@ -9,9 +9,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from protocol.brand_bundle import import_brand, stage_brand
+from protocol.brand_bundle import _brand, import_brand, stage_brand
 from protocol.local import MAX_ARCHIVE, _copy_file, _safe_path
-from protocol.manifest import _publish_directory, validate_package, verify_file
+from protocol.manifest import ProtocolError, _publish_directory, validate_package
 from protocol.model_catalog import model_identities
 
 
@@ -52,23 +52,31 @@ def prepare_brand(root, source, expected_sha256):
     destination = root/'cache/model-bundles'
     if os.path.lexists(destination):
         raise ValueError('Use a fresh bundled model directory')
-    archive = dict(path='cache/model-bundles/onexplayer.zip', size=source.stat().st_size, sha256=expected_sha256)
-    verify_file(source, archive)
+    if not source.is_file():
+        raise ProtocolError('File missing or size mismatch')
+    source_size = source.stat().st_size
+    if source_size <= 0:
+        raise ProtocolError('File missing or size mismatch')
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.bundle-', dir=destination.parent) as scratch:
         scratch = Path(scratch)
-        ready = scratch/'ready'
-        ready.mkdir()
-        packaged = ready/'onexplayer.zip'
-        _copy_file(source, packaged, MAX_ARCHIVE)
-        verify_file(packaged, archive)
+        snapshot = scratch/'source.zip'
+        _copy_file(source, snapshot, MAX_ARCHIVE, expected_size=source_size, expected_sha256=expected_sha256)
         staged = scratch/'brand'
-        result = stage_brand(packaged, staged, developer=True)
+        result = stage_brand(snapshot, staged, developer=True)
         if not result.get('recognized') or result['unresolved']:
             raise ValueError('Only a complete, reviewed brand archive can be bundled')
+        brand_slug = _brand(staged)[0]['brand']
+        archive_name = f'{brand_slug}.zip'
+        ready = scratch/'ready'
+        ready.mkdir()
+        packaged = ready/archive_name
+        snapshot.replace(packaged)
+        archive = dict(path=f'cache/model-bundles/{archive_name}', size=source_size, sha256=expected_sha256)
         ids = {model['id'] for model in result['models']}
-        if ids != {'device:oxp3', 'device:x2-mini'} or not ids <= model_identities(root):
-            raise ValueError('Expected the reviewed OXP3 and X2 Mini model set')
+        allowed = model_identities(root)
+        if not ids or not ids <= allowed or (brand_slug == 'onexplayer' and {'device:oxp3', 'device:x2-mini'} <= allowed and ids != {'device:oxp3', 'device:x2-mini'}):
+            raise ValueError('Bundled brand models do not match the reviewed model catalog')
         entries = []
         for row in result['models']:
             identity = row['id']

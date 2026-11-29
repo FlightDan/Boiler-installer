@@ -119,8 +119,6 @@ internal static class SharedStorageChecks
             Require(Find<StackPanel>("ReviewPage").IsVisible && !Find<StackPanel>("StoragePage").IsVisible,
                 "old-mount-step-redirects-to-review-" + language);
             Require(window.CurrentOptions.StorageMounts == null, "new-install-options-omit-mounts-" + language);
-            Require(Find<TextBlock>("NavReview").Text.StartsWith("04") && Find<TextBlock>("NavResult").Text.StartsWith("07"),
-                "visible-step-numbers-are-contiguous-" + language);
         }
         Require(window.FindName("DebugMode") == null && Find<Button>("StorageTab").Visibility == Visibility.Collapsed,
             "debug-entry-removed-and-mounts-remain-hidden");

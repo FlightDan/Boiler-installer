@@ -135,6 +135,9 @@ for slot in ('A', 'B'):
         language = system_presets.verify(root, options, Engine(root, root / 'var/lib/boiler/maintenance', read_only=True))
         if options.get('automatic_system_language') and result['components'].get(system_presets.IDENTITY, {}).get('language') != language:
             raise RuntimeError('Installed system language differs from image verification')
+        seed = result['components'].get(system_presets.IDENTITY, {}).get('steam_language_seed')
+        if seed is not None:
+            system_presets.verify_steam_seed(root, language, seed)
         for identity, component in result['components'].items():
             if component['status'] != 'files_installed': raise RuntimeError('Component was not installed: ' + identity)
             if identity == ssd_identity:
@@ -150,6 +153,8 @@ for slot in ('A', 'B'):
                     raise RuntimeError('SSD target or authenticated provider evidence changed after installation')
                 print('OXP_SSD_REPAIR_VERIFIED=' + slot, flush=True)
             elif identity == 'core:decky':
+                from plugin_installer import verify_decky_home
+                verify_decky_home(root)
                 manifest = json.loads(Path('/mnt/payload/integration/manifest.json').read_text())['components'][identity]
                 binary = checked('/mnt/payload/integration', manifest['files'][0])
                 if (root / 'var/lib/boiler/decky/runtime/services/PluginLoader').read_bytes() != binary:

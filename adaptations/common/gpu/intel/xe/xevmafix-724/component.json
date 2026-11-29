@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "resource:intel-xevmafix-724",
+  "name": {
+    "en": "Intel Xe VMA fix",
+    "zh": "Intel Xe VMA 修复"
+  },
+  "category": "gpu",
+  "description": {
+    "en": "Source record; runtime integration and hardware acceptance are separate.",
+    "zh": "源码记录；运行时接入和硬件验收分别确认。"
+  },
+  "applicability": {
+    "source": "common/gpu/intel/xe/xevmafix-724/source.toon"
+  },
+  "references": [
+    "common/gpu/intel/xe/xevmafix-724/source.toon"
+  ],
+  "installation": {
+    "kind": "source-only"
+  },
+  "tests": []
+}

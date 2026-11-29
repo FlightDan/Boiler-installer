@@ -75,6 +75,93 @@ class OnexplayerMicrocodeTests(unittest.TestCase):
             with self.assertRaises(model.MaintenanceError):
                 model.verify('/', engine)
 
+    def test_catalogue_lock_enforced_for_manifest_prepare_and_verify(self):
+        import hashlib
+        import tempfile
+        from components import microcode_boot
+
+        for target in (model.BLOB_TARGET, model.LICENSE_TARGET):
+            bad_rows = [
+                dict(target=t, size=size, sha256=('f' * 64 if t == target else digest))
+                for t, (size, digest) in model.INPUTS.items()
+            ]
+            component = dict(
+                id=model.IDENTITY,
+                microcode_boot_policy={'kind': 'onexplayer-intel-microcode-v1'},
+                optional=True,
+                default=False,
+                files=bad_rows,
+            )
+            with self.assertRaisesRegex(model.MaintenanceError, 'Invalid fixed ONEXPLAYER microcode inputs'):
+                model.check_component(component)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            valid_rows = []
+            for target, (size, digest) in model.INPUTS.items():
+                rel = 'payload/' + Path(target).name
+                raw = self.blob if target == model.BLOB_TARGET else (b'x' * size)
+                (pkg / rel).parent.mkdir(parents=True, exist_ok=True)
+                (pkg / rel).write_bytes(raw)
+                valid_rows.append(dict(source=rel, target=target, size=size, sha256=digest, mode=0o644))
+            valid_component = dict(
+                id=model.IDENTITY,
+                version='1.0.0',
+                microcode_boot_policy={'kind': 'onexplayer-intel-microcode-v1'},
+                optional=True,
+                default=False,
+                files=valid_rows,
+            )
+            with self.assertRaisesRegex(model.MaintenanceError, 'Microcode input differs from its fixed lock'):
+                model.prepare('/', valid_component, pkg)
+
+        artifact = dict(original_sha256='a' * 64, original_size=10)
+        proof = dict(identity='microcode:intel', artifacts={'boot/initramfs-test.img': artifact})
+        bad_license_files = [
+            dict(target='boot/initramfs-test.img'),
+            dict(target=model.LICENSE_TARGET, size=model.INPUTS[model.LICENSE_TARGET][0], sha256='c' * 64),
+        ]
+        bad_license_journal = dict(
+            component=dict(id=model.IDENTITY, files=bad_license_files, early_boot_proof=proof),
+            operations=[
+                dict(target='boot/initramfs-test.img', before=dict(exists=True, sha256='a' * 64, size=10)),
+                dict(target=model.LICENSE_TARGET, before=dict(exists=False)),
+            ],
+        )
+        engine = Mock()
+        engine.verify_readonly.return_value = {'ok': True}
+        engine._state.return_value = {'components': {model.IDENTITY: {'transaction': 'test'}}}
+        with patch.object(model, '_read', return_value=bad_license_journal), \
+             patch.object(Path, 'read_bytes', return_value=b'boot'), \
+             patch.object(microcode_boot, 'verify'), \
+             patch.object(microcode_boot, '_native_member', return_value=self.blob):
+            with self.assertRaisesRegex(model.MaintenanceError, 'Microcode license differs from the reviewed input'):
+                model.verify('/', engine)
+
+        good_files = [
+            dict(target='boot/initramfs-test.img'),
+            dict(target=model.LICENSE_TARGET, size=model.INPUTS[model.LICENSE_TARGET][0], sha256=model.INPUTS[model.LICENSE_TARGET][1]),
+        ]
+        good_journal = dict(
+            component=dict(id=model.IDENTITY, files=good_files, early_boot_proof=proof),
+            operations=[
+                dict(target='boot/initramfs-test.img', before=dict(exists=True, sha256='a' * 64, size=10)),
+                dict(target=model.LICENSE_TARGET, before=dict(exists=False)),
+            ],
+        )
+        import struct
+        mutated = bytearray(self.blob)
+        w0, w1 = struct.unpack_from('<2I', mutated, 128)
+        struct.pack_into('<2I', mutated, 128, (w0 + 1) & 0xFFFFFFFF, (w1 - 1) & 0xFFFFFFFF)
+        forged_blob = bytes(mutated)
+        self.assertTrue(model.patch_matches(forged_blob))
+        with patch.object(model, '_read', return_value=good_journal), \
+             patch.object(Path, 'read_bytes', return_value=b'boot'), \
+             patch.object(microcode_boot, 'verify'), \
+             patch.object(microcode_boot, '_native_member', return_value=forged_blob):
+            with self.assertRaisesRegex(model.MaintenanceError, 'reviewed microcode record is missing'):
+                model.verify('/', engine)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -136,6 +136,15 @@ internal static class WorkspaceChecks
 
     private static async Task SparseReaderChecksAsync(string directory, Action<bool, string> require)
     {
+        var gib = (ulong)PartitionInventory.GiB;
+        require(MediaSpace.RemainingBudget(45 * gib, 20 * gib, 0, false, false) == 45 * gib
+            && MediaSpace.RemainingBudget(45 * gib, 20 * gib, 0, true, false) == 25 * gib
+            && MediaSpace.RemainingBudget(68 * gib, 30 * gib, 0, false, false) == 68 * gib
+            && MediaSpace.RemainingBudget(68 * gib, 30 * gib, 0, true, false) == 38 * gib
+            && MediaSpace.RemainingBudget(45 * gib, 30 * gib, 20 * gib, false, false) == 58 * gib
+            && MediaSpace.RemainingBudget(45 * gib, 30 * gib, 20 * gib, true, false) == 28 * gib
+            && MediaSpace.RemainingBudget(45 * gib, 30 * gib, 20 * gib, true, true) == 8 * gib,
+            "workspace-budget-credits-completed-stages-and-keeps-pending-copies");
         // Expected bytes and digest are independent of SparseRead. Place data
         // at allocation-unit edges, separated by genuine filesystem holes.
         var expected = new byte[8 * 1024 * 1024];

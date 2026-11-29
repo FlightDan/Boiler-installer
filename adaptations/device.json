@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerDeviceRegistry",
+  "devices": [
+    {
+      "id": "device:onexplayer-oxp3",
+      "source": "devices/onexplayer/oxp3.toon"
+    },
+    {
+      "id": "device:onexplayer-x2-mini",
+      "source": "devices/onexplayer/x2-mini.toon"
+    }
+  ]
+}

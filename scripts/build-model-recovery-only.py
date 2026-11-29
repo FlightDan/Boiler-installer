@@ -18,6 +18,7 @@ from protocol import validate_package
 from protocol.capability_gates import apply_gates, assert_gates
 from protocol.local import import_local
 from protocol.manifest import confined
+from scripts.trusted_git import resolve_git_executable
 
 
 def encoded(value):
@@ -47,8 +48,10 @@ def archive_candidate(package, output, manifest, anchor):
 
 
 def canonical_transform(checkout, revision):
+    git_exe = resolve_git_executable()
+
     def git(*args):
-        return subprocess.check_output(['git', '-C', str(checkout), *args], stderr=subprocess.PIPE)
+        return subprocess.check_output([git_exe, '-C', str(checkout), *args], stderr=subprocess.PIPE)
 
     if (not re.fullmatch(r'[0-9a-f]{40}', revision)
             or git('remote', 'get-url', 'origin').decode().strip() != 'https://github.com/FlightDan/Boiler-adaptations.git'):

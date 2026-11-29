@@ -9,15 +9,23 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 import tempfile
 import zipfile
 
+_BRAND_SLUG = re.compile(r"[a-z][a-z0-9-]*\Z")
+_MODEL_SLUG = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
+_LEGACY_BRAND_GUIDES = {
+    ("onexplayer", "device:oxp3"): "devices/onexplayer/oxp3.toon",
+    ("onexplayer", "device:x2-mini"): "devices/onexplayer/x2-mini.toon",
+}
+
 from .local import MAX_ARCHIVE, _copy_file, _regular_file, _safe_path
-from .manifest import (MAX_MANIFEST, ProtocolError, _bounded_bytes, _decode_json,
-                       _publish_directory, confined, relative_path,
-                       safe_extract_archive, validate_manifest, validate_package)
+from .manifest import (MAX_MANIFEST, ProtocolError, _bounded_bytes, _cache_validated_package,
+                       _decode_json, _publish_directory, _validate_staged_package,
+                       confined, relative_path, safe_extract_archive, validate_manifest)
 from .resource_pool import decoder
 
 
@@ -34,13 +42,15 @@ def _read_brand(read_member, has_member):
         value = decoder().loads(raw.decode("utf-8"), strict=True)
     except (UnicodeError, ValueError) as error:
         raise ProtocolError("Invalid brand index") from error
+    brand = value.get("brand") if isinstance(value, dict) else None
     if (not isinstance(value, dict) or value.get("schema_version") != 1
             or value.get("kind") != "BoilerBrandBundle"
-            or value.get("brand") != "onexplayer"
+            or not isinstance(brand, str) or not _BRAND_SLUG.fullmatch(brand)
             or value.get("source_repository") != "FlightDan/Boiler-adaptations"
             or not isinstance(value.get("source_commit"), str)
             or not value["source_commit"]):
         raise ProtocolError("Unsupported brand bundle")
+    brand_prefix = f"brands/{brand}/"
     unresolved = value.get("unresolved")
     if not isinstance(unresolved, list):
         raise ProtocolError("Brand bundle missing unresolved status")
@@ -60,11 +70,14 @@ def _read_brand(read_member, has_member):
         ids.add(identity)
         relative_path(guide)
         relative_path(manifest_name)
-        current_guides = {"device:oxp3": "devices/onexplayer/oxp3.toon",
-                          "device:x2-mini": "devices/onexplayer/x2-mini.toon"}
-        if not (guide.startswith("brands/onexplayer/") or guide == current_guides.get(identity)):
+        expected_guide = _LEGACY_BRAND_GUIDES.get((brand, identity))
+        if expected_guide is None and identity.startswith(f"device:{brand}-"):
+            model_slug = identity.removeprefix(f"device:{brand}-")
+            if _MODEL_SLUG.fullmatch(model_slug):
+                expected_guide = f"devices/{brand}/{model_slug}.toon"
+        if not (guide.startswith(brand_prefix) or (expected_guide is not None and guide == expected_guide)):
             raise ProtocolError("Brand metadata path outside brand")
-        if not manifest_name.startswith("brands/onexplayer/"):
+        if not manifest_name.startswith(brand_prefix):
             raise ProtocolError("Brand metadata path outside brand")
         if not has_member(guide):
             raise ProtocolError("Brand model guide is missing")
@@ -81,7 +94,7 @@ def _read_brand(read_member, has_member):
                 raise ProtocolError("Invalid brand file mapping")
             logical = relative_path(item.get("path"))
             member = relative_path(item.get("member"))
-            if member != guide and not member.startswith(("common/", "brands/onexplayer/")):
+            if member != guide and not member.startswith(("common/", brand_prefix)):
                 raise ProtocolError("Brand payload outside permitted directories")
             if logical.casefold() in paths:
                 raise ProtocolError("Duplicate brand package path")
@@ -154,11 +167,13 @@ def import_brand(source, destination, identity, expected_manifest_sha256, *, dev
             logical = entry["path"]
             target = confined(ready, logical)
             target.parent.mkdir(parents=True, exist_ok=True)
-            _copy_file(confined(source, model["files"][logical]), target, entry["size"])
-        package = validate_package(ready, expected_manifest_sha256=expected_manifest_sha256)
+            _copy_file(confined(source, model["files"][logical]), target, entry["size"],
+                       expected_size=entry["size"], expected_sha256=entry["sha256"], sync=False)
+        package = _validate_staged_package(ready, manifest_raw, expected_manifest_sha256=expected_manifest_sha256)
         if package["id"] != identity:
             raise ProtocolError("Brand selection changed")
         _publish_directory(ready, destination, os.rename, guard=_safe_path)
+        _cache_validated_package(destination, expected_manifest_sha256, package)
     return {"package": package, "directory": str(destination),
             "manifest_sha256": expected_manifest_sha256, "kind": "brand"}
 
@@ -233,16 +248,21 @@ def import_bundled_brand(anchor, destination, identity, expected_manifest_sha256
                     member = members[selected["files"][item["path"]]]
                     if member.file_size != item["size"]:
                         raise ProtocolError("Brand member size differs from inventory")
+                    item_digest = hashlib.sha256()
                     with archive.open(member) as entry, target.open("xb") as output:
                         remaining = member.file_size
                         while remaining:
                             block = entry.read(min(1024 * 1024, remaining))
                             if not block:
                                 raise ProtocolError("Truncated archive")
+                            item_digest.update(block)
                             output.write(block)
                             remaining -= len(block)
                         if entry.read(1):
                             raise ProtocolError("Archive entry exceeds declared size")
-                package = validate_package(ready, expected_manifest_sha256=expected_manifest_sha256)
+                    if item_digest.hexdigest() != item["sha256"]:
+                        raise ProtocolError("File hash mismatch")
+                package = _validate_staged_package(ready, raw, expected_manifest_sha256=expected_manifest_sha256)
                 _publish_directory(ready, destination, os.rename, guard=_safe_path)
+                _cache_validated_package(destination, expected_manifest_sha256, package)
     return {"package": package, "directory": str(destination)}

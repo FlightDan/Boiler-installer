@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "wifi:intel",
+  "name": {
+    "en": "Intel Wi-Fi firmware",
+    "zh": "Intel Wi-Fi 固件"
+  },
+  "category": "wireless",
+  "description": {
+    "en": "Shared Intel Wi-Fi firmware for compatible adapters.",
+    "zh": "Intel Wi-Fi 通用固件，适用于兼容的无线网卡。"
+  },
+  "applicability": {
+    "note": "Installer evaluates applicability."
+  },
+  "references": [],
+  "installation": {
+    "kind": "installer-option",
+    "group": "repairs",
+    "default": false,
+    "dependencies": []
+  },
+  "tests": []
+}

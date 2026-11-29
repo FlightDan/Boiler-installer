@@ -199,6 +199,7 @@
     },
     {
       "id": "gyro",
+      "catalog_id": "resource:bmi260-gyro",
       "name": "BMI260 陀螺仪（新装需校准）",
       "recommendation": "recommended",
       "default": false,
@@ -225,6 +226,7 @@
     },
     {
       "id": "gm7-resume",
+      "catalog_id": "ssd:gm7-boot-repair",
       "name": "GM7 休眠恢复 · 自动匹配目标 SSD",
       "recommendation": "conditional",
       "default": false,
@@ -249,6 +251,7 @@
     },
     {
       "id": "wifi",
+      "catalog_id": "resource:intel-be201-firmware",
       "name": "BE201 无线 c106 与蓝牙固件",
       "recommendation": "conditional",
       "default": false,
@@ -500,6 +503,7 @@
     },
     {
       "id": "speaker-route",
+      "catalog_id": "resource:oxp3-speaker-route",
       "name": "扬声器声道修复",
       "recommendation": "optional",
       "default": false,

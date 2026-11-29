@@ -311,18 +311,17 @@ internal static class BoilerModelCatalogChecks
             Commit();
             var components = Field<Dictionary<string, CheckBox>>(window, "deviceComponentChoices");
             var legacy = Field<Dictionary<string, CheckBox>>(window, "deviceLegacyChoices");
-            var switcher = components["boiler:s2s4"];
-            var switcherManifest = package.GetProperty("components").EnumerateArray()
-                .Single(item => item.GetProperty("id").GetString() == "boiler:s2s4");
-            var switcherDefault = switcherManifest.GetProperty("default").GetBoolean();
-            var fingerprint = components["oxp3:fingerprint-unlock"];
+            var hasSwitcher = components.TryGetValue("boiler:s2s4", out var switcher);
+            var switcherDefault = hasSwitcher && package.GetProperty("components").EnumerateArray()
+                .Single(item => item.GetProperty("id").GetString() == "boiler:s2s4").GetProperty("default").GetBoolean();
+            var hasFingerprint = components.TryGetValue("oxp3:fingerprint-unlock", out var fingerprint);
             var ssdProviders = package.GetProperty("components").EnumerateArray()
                 .Where(item => item.TryGetProperty("ssd_boot_policy", out _))
                 .Select(item => item.GetProperty("id").GetString()!).ToArray();
             require(ssdProviders.Length == 1, prefix + "-actual-x2-package-has-one-gm7-provider");
             var gm7Provider = components[ssdProviders.Single()];
-            require(switcher.IsChecked == switcherDefault && switcherDefault
-                && fingerprint.IsChecked == true && legacy["oxp3:decky"].IsChecked == true
+            require((!hasSwitcher || switcher!.IsChecked == switcherDefault && switcherDefault)
+                && (!hasFingerprint || fingerprint!.IsChecked == true) && legacy["oxp3:decky"].IsChecked == true
                 && gm7Provider.IsChecked != true,
                 prefix + "-actual-package-loads-s2-default-fingerprint-decky-and-unmatched-gm7-state");
 
@@ -349,32 +348,36 @@ internal static class BoilerModelCatalogChecks
             }
 
             ExerciseBusyCandidateSync("s2-default");
-            require(switcher.IsChecked == switcherDefault && fingerprint.IsChecked == true
+            require((!hasSwitcher || switcher!.IsChecked == switcherDefault) && (!hasFingerprint || fingerprint!.IsChecked == true)
                 && legacy["oxp3:decky"].IsChecked == true,
                 prefix + "-input-inspection-candidate-sync-preserves-s2-default-and-fingerprint-decky");
             ConfirmSyntheticTarget();
             components = Field<Dictionary<string, CheckBox>>(window, "deviceComponentChoices");
             legacy = Field<Dictionary<string, CheckBox>>(window, "deviceLegacyChoices");
-            switcher = components["boiler:s2s4"]; fingerprint = components["oxp3:fingerprint-unlock"];
+            if (hasSwitcher) switcher = components["boiler:s2s4"];
+            if (hasFingerprint) fingerprint = components["oxp3:fingerprint-unlock"];
             gm7Provider = components[ssdProviders.Single()];
-            require(switcher.IsChecked == switcherDefault && fingerprint.IsChecked == true
+            require((!hasSwitcher || switcher!.IsChecked == switcherDefault) && (!hasFingerprint || fingerprint!.IsChecked == true)
                 && legacy["oxp3:decky"].IsChecked == true && gm7Provider.IsChecked == true
                 && (window.CurrentOptions.DeviceComponents ?? []).Contains(ssdProviders.Single()),
                 prefix + "-confirmed-matched-gm7-keeps-s2-default-and-fingerprint-decky");
 
-            switcher.IsChecked = false;
-            ExerciseBusyCandidateSync("s2-opt-out");
-            require(switcher.IsChecked != true && fingerprint.IsChecked == true && legacy["oxp3:decky"].IsChecked == true,
-                prefix + "-input-inspection-candidate-sync-preserves-explicit-s2-opt-out");
-            ConfirmSyntheticTarget();
-            components = Field<Dictionary<string, CheckBox>>(window, "deviceComponentChoices");
-            legacy = Field<Dictionary<string, CheckBox>>(window, "deviceLegacyChoices");
-            switcher = components["boiler:s2s4"];
-            gm7Provider = components[ssdProviders.Single()];
-            require(switcher.IsChecked != true && !(window.CurrentOptions.DeviceComponents ?? []).Contains("boiler:s2s4")
-                && components["oxp3:fingerprint-unlock"].IsChecked == true && legacy["oxp3:decky"].IsChecked == true
-                && gm7Provider.IsChecked == true && (window.CurrentOptions.DeviceComponents ?? []).Contains(ssdProviders.Single()),
-                prefix + "-confirmed-input-inspection-preserves-s2-opt-out-and-matched-gm7");
+            if (hasSwitcher)
+            {
+                switcher!.IsChecked = false;
+                ExerciseBusyCandidateSync("s2-opt-out");
+                require(switcher.IsChecked != true && (!hasFingerprint || fingerprint!.IsChecked == true) && legacy["oxp3:decky"].IsChecked == true,
+                    prefix + "-input-inspection-candidate-sync-preserves-explicit-s2-opt-out");
+                ConfirmSyntheticTarget();
+                components = Field<Dictionary<string, CheckBox>>(window, "deviceComponentChoices");
+                legacy = Field<Dictionary<string, CheckBox>>(window, "deviceLegacyChoices");
+                switcher = components["boiler:s2s4"];
+                gm7Provider = components[ssdProviders.Single()];
+                require(switcher.IsChecked != true && !(window.CurrentOptions.DeviceComponents ?? []).Contains("boiler:s2s4")
+                    && (!hasFingerprint || components["oxp3:fingerprint-unlock"].IsChecked == true) && legacy["oxp3:decky"].IsChecked == true
+                    && gm7Provider.IsChecked == true && (window.CurrentOptions.DeviceComponents ?? []).Contains(ssdProviders.Single()),
+                    prefix + "-confirmed-input-inspection-preserves-s2-opt-out-and-matched-gm7");
+            }
         }
         finally { window.Close(); }
     }

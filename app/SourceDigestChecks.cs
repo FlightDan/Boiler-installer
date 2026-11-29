@@ -110,14 +110,117 @@ internal static class SourceDigestChecks
             preparation = Prepare(window);
             await preparation;
             var request = (InstallationRequest)Property(window, "Request")!;
-            Require(request.ExpectedSourceSha256 == recoverySha && request.OfficialSource?.Sha256 == recoverySha,
-                "request-contains-sha256-reference-values-for-installation-snapshots");
+            Require(request.ReviewedSource != null && request.ReviewedSource.Path == Path.GetFullPath(recovery)
+                && request.ReviewedSource.Sha256 == recoverySha && request.ReviewedSource.HasValidSnapshot()
+                && request.ExpectedSourceSha256 == recoverySha
+                && request.OfficialSource != null && request.OfficialSource.Sha256 == recoverySha
+                && request.OfficialSource.HasValidSnapshot(),
+                "binding-preparation-stages-single-pass-snapshots-and-binds-exact-sha256");
+            var recoveryTicks = File.GetLastWriteTimeUtc(recovery);
+            var bundleTicks = File.GetLastWriteTimeUtc(bundle);
+            var mutated = bytes.ToArray();
+            mutated[^1] ^= 0x5A;
+            await File.WriteAllBytesAsync(recovery, mutated);
+            File.SetLastWriteTimeUtc(recovery, recoveryTicks);
+            await File.WriteAllBytesAsync(bundle, mutated);
+            File.SetLastWriteTimeUtc(bundle, bundleTicks);
+            var snapshotDir = Path.Combine(InstallationController.Work, "source-digest-snap-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var unstagedImage = request.ReviewedSource! with { SnapshotPath = null, SnapshotLastWriteUtcTicks = null };
+                var unstagedOfficial = request.OfficialSource! with { SnapshotPath = null, SnapshotLastWriteUtcTicks = null };
+                var rejectedTamperedImage = false;
+                try { await BoilerImage.SnapshotAsync(request.Source, snapshotDir, CancellationToken.None, unstagedImage); }
+                catch (IOException) { rejectedTamperedImage = true; }
+                var rejectedTamperedOfficial = false;
+                try { await OfficialSystem.SnapshotBoundSourceWithDigestAsync(unstagedOfficial, snapshotDir, CancellationToken.None); }
+                catch (IOException) { rejectedTamperedOfficial = true; }
+                Require(rejectedTamperedImage && rejectedTamperedOfficial,
+                    "same-size-same-mtime-tampering-is-rejected-by-confirmed-sha256");
+
+                var recoveryStageFile = request.ReviewedSource.SnapshotPath!;
+                var bundleStageFile = request.OfficialSource.SnapshotPath!;
+                async Task<bool> RejectChangedStage(string path, Func<Task> adopt)
+                {
+                    var ticks = File.GetLastWriteTimeUtc(path);
+                    await File.WriteAllBytesAsync(path, mutated);
+                    File.SetLastWriteTimeUtc(path, ticks);
+                    try { await adopt(); return false; }
+                    catch (IOException) { return true; }
+                    finally { if (File.Exists(path)) { await File.WriteAllBytesAsync(path, bytes); File.SetLastWriteTimeUtc(path, ticks); } }
+                }
+                // Same-directory adoption exercises verification without moving the fixture.
+                var imageRejected = await RejectChangedStage(recoveryStageFile, async () =>
+                { using var ignored = await BoilerImage.SnapshotAsync(request.Source, Path.GetDirectoryName(recoveryStageFile)!, CancellationToken.None, request.ReviewedSource); });
+                var officialRejected = await RejectChangedStage(bundleStageFile, async () =>
+                { using var ignored = await OfficialSystem.SnapshotBoundSourceWithDigestAsync(request.OfficialSource!, Path.GetDirectoryName(bundleStageFile)!, CancellationToken.None); });
+                Require(imageRejected && officialRejected, "staged-same-size-same-mtime-byte-mismatch-rejected");
+                var tamperedDir = Path.Combine(InstallationController.Work, ".source-stage-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tamperedDir);
+                var tamperedStage = Path.Combine(tamperedDir, "tampered.img");
+                await File.WriteAllBytesAsync(tamperedStage, mutated);
+                var tamperedBinding = request.ReviewedSource with { SnapshotPath = tamperedStage,
+                    SnapshotLastWriteUtcTicks = File.GetLastWriteTimeUtc(tamperedStage).Ticks };
+                var movedMismatchRejected = false;
+                try { using var ignored = await BoilerImage.SnapshotAsync(request.Source, snapshotDir, CancellationToken.None, tamperedBinding); }
+                catch (IOException) { movedMismatchRejected = true; }
+                Require(movedMismatchRejected && !File.Exists(Path.Combine(snapshotDir, Path.GetFileName(tamperedStage))),
+                    "moved-stage-byte-mismatch-rejected-and-removed");
+                using var recoverySnap = await BoilerImage.SnapshotAsync(request.Source, snapshotDir, CancellationToken.None, request.ReviewedSource);
+                using var bundleSnap = await OfficialSystem.SnapshotBoundSourceWithDigestAsync(request.OfficialSource!, snapshotDir, CancellationToken.None);
+                var adoptedRecoverySha = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(recoverySnap.Path))).ToLowerInvariant();
+                var adoptedBundleSha = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(bundleSnap.Path))).ToLowerInvariant();
+                Require(recoverySnap.Sha256 == recoverySha && bundleSnap.Sha256 == recoverySha
+                    && adoptedRecoverySha == recoverySha && adoptedBundleSha == recoverySha
+                    && !File.Exists(recoveryStageFile) && !File.Exists(bundleStageFile),
+                    "execution-adopts-confirmed-single-pass-snapshots-without-re-reading-external-files");
+                var blockedWrite = false;
+                try { using var writer = new FileStream(recoverySnap.Path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); }
+                catch (IOException) { blockedWrite = true; }
+                Require(blockedWrite, "adopted-snapshot-lease-blocks-writes");
+                var sameDirBinding = request.ReviewedSource with { SnapshotPath = recoverySnap.Path,
+                    SnapshotLastWriteUtcTicks = File.GetLastWriteTimeUtc(recoverySnap.Path).Ticks };
+                using var sameDir = await BoilerImage.SnapshotAsync(request.Source, snapshotDir, CancellationToken.None, sameDirBinding);
+                Require(sameDir.Sha256 == recoverySha, "same-directory-adoption-verifies-unchanged-bytes");
+            }
+            finally
+            {
+                await File.WriteAllBytesAsync(recovery, bytes);
+                File.SetLastWriteTimeUtc(recovery, recoveryTicks);
+                await File.WriteAllBytesAsync(bundle, bytes);
+                File.SetLastWriteTimeUtc(bundle, bundleTicks);
+                if (Directory.Exists(snapshotDir)) Directory.Delete(snapshotDir, true);
+            }
             var refusedMissing = false;
-            try { InstallationController.ValidateRequest(request with { ExpectedSourceSha256 = null }); } catch (IOException) { refusedMissing = true; }
-            Require(refusedMissing, "local-controller-still-rejects-missing-binding");
+            try { InstallationController.ValidateRequest(request with { ReviewedSource = null, ExpectedSourceSha256 = null }); } catch (IOException) { refusedMissing = true; }
+            var refusedNullDigest = false;
+            try { InstallationController.ValidateRequest(request with { ExpectedSourceSha256 = null }); } catch (IOException) { refusedNullDigest = true; }
+            Require(refusedMissing && refusedNullDigest, "local-controller-still-rejects-missing-binding-or-digest");
             File.SetLastWriteTimeUtc(bundle, File.GetLastWriteTimeUtc(bundle).AddSeconds(1));
             Require(Property(window, "CurrentOfficialSourceBinding") == null && issue.Invoke(window, [true, true]) is string,
                 "changed-upgrade-source-requires-review-again");
+            var stageDir = Path.Combine(InstallationController.Work, ".source-stage-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stageDir);
+            var stageFile = Path.Combine(stageDir, "owned.img");
+            var officialStageFile = Path.Combine(stageDir, "owned.raucb");
+            var unrelated = Path.Combine(stageDir, "unrelated.txt");
+            await File.WriteAllBytesAsync(stageFile, bytes); await File.WriteAllBytesAsync(officialStageFile, bytes); await File.WriteAllTextAsync(unrelated, "keep");
+            typeof(MainWindow).GetField("inspectedSourceBinding", PrivateInstance)!.SetValue(window,
+                request.ReviewedSource with { SnapshotPath = stageFile, SnapshotLastWriteUtcTicks = File.GetLastWriteTimeUtc(stageFile).Ticks });
+            typeof(MainWindow).GetField("inspectedOfficialSource", PrivateInstance)!.SetValue(window,
+                request.OfficialSource with { SnapshotPath = officialStageFile, SnapshotLastWriteUtcTicks = File.GetLastWriteTimeUtc(officialStageFile).Ticks });
+            var oldWorkspace = InstallationController.Work;
+            var workspaceField = typeof(InstallerWorkspace).GetField("<DirectoryPath>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic)!;
+            try
+            {
+                workspaceField.SetValue(null, Path.Combine(oldWorkspace, "other-workspace"));
+                typeof(MainWindow).GetMethod("ResetWorkspaceSources", PrivateInstance)!.Invoke(window, [oldWorkspace]);
+            }
+            finally { workspaceField.SetValue(null, oldWorkspace); }
+            Require(!File.Exists(stageFile) && !File.Exists(officialStageFile) && File.Exists(unrelated) && Field<ReviewedSourceBinding?>(window, "inspectedSourceBinding") == null
+                && Field<OfficialSourceBinding?>(window, "inspectedOfficialSource") == null,
+                "workspace-switch-cleans-old-owned-stages-and-preserves-unrelated-files");
+            File.Delete(unrelated); Directory.Delete(stageDir);
         }
         finally { window?.Close(); }
         var result = JsonSerializer.Serialize(new { passed = true, directory, checks,

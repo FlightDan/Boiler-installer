@@ -465,8 +465,8 @@
     },
     {
       "path": "brands/onexplayer/oxp3/manifest.json",
-      "size": 16407,
-      "sha256": "748a8749b4757dfbf2b0b39e4cadfcd8ea4a8ab2f80831365e9ac62f7e37719d"
+      "size": 16547,
+      "sha256": "5eb1b8bb57d039a2aef9cd95458fb321f1a06c1cc37d27bb1704d38028e6c3c7"
     },
     {
       "path": "brands/onexplayer/oxp3/model.md",
@@ -805,8 +805,8 @@
     },
     {
       "path": "brands/onexplayer/x2-mini/manifest.json",
-      "size": 19635,
-      "sha256": "ce2d19cc4ecde2af17a745a743631d84b233ecefd40648adc3fb0943f14e220e"
+      "size": 19826,
+      "sha256": "b53ecd24ce9533ac17337dfeb8d514ba27a26dd7dd8a8b44c278cdd598caffd2"
     },
     {
       "path": "brands/onexplayer/x2-mini/model.md",
@@ -847,6 +847,11 @@
       "path": "common-device-source-index.json",
       "size": 2550,
       "sha256": "1d5e3891dc7c1b0b7a479663d8db96946162f5d5aa375a172fea67db961c172b"
+    },
+    {
+      "path": "common/audio/realtek/alc245/speaker-route/component.json",
+      "size": 660,
+      "sha256": "1107989704532ca1e9f85489dcdf3d99d29f53deb713b882055652b3cefe5903"
     },
     {
       "path": "common/audio/realtek/alc245/speaker-route/final/speaker_route.py",
@@ -917,6 +922,71 @@
       "path": "common/audio/realtek/alc245/speaker-route/transforms/speaker_model_advisory.py",
       "size": 517,
       "sha256": "da90f9f67f6f845ecb13e12e26613df7f170b9065a78274941e2e32d9b0d77c4"
+    },
+    {
+      "path": "common/catalog-options/bluetooth-intel/component.json",
+      "size": 608,
+      "sha256": "2a8301aeecec894f8d1c5762548b7b6ef6f31952da63c17eb7359bd2ec50456b"
+    },
+    {
+      "path": "common/catalog-options/bluetooth-mediatek/component.json",
+      "size": 623,
+      "sha256": "e7ce30ee6759295eb821d224e6b2b736fd6b8334f625e36fcef9d88305cdfa8c"
+    },
+    {
+      "path": "common/catalog-options/bluetooth-realtek/component.json",
+      "size": 618,
+      "sha256": "5b8340f25b5c195456f04b85c63eb96f3294a539f045a3149bf012076cc5dd3c"
+    },
+    {
+      "path": "common/catalog-options/core-decky/component.json",
+      "size": 643,
+      "sha256": "9e7cdff132b1abf8f9fdb3dbd1a631259db5c40db9a3183fd09aef4f5f8bb7b4"
+    },
+    {
+      "path": "common/catalog-options/core-maintenance/component.json",
+      "size": 648,
+      "sha256": "f9d79dd54ab2904a9636a6d234e2a07b0c9f324fabeb293d56305ccbc438afb9"
+    },
+    {
+      "path": "common/catalog-options/cpufreq-amd/component.json",
+      "size": 650,
+      "sha256": "3a42e8ee0e4f89994fcbad1b870320dad70b8be3ca9d212b6da95d95539bfaff"
+    },
+    {
+      "path": "common/catalog-options/cpufreq-intel/component.json",
+      "size": 656,
+      "sha256": "793440648915c0389ade5afd173f6005ae97103b14c07c5dcbcd72d121899c14"
+    },
+    {
+      "path": "common/catalog-options/microcode-amd/component.json",
+      "size": 622,
+      "sha256": "5ed8756414d16b6600c6350e67c7376f0e156133414d6b70b5528ea28183fa39"
+    },
+    {
+      "path": "common/catalog-options/microcode-intel/component.json",
+      "size": 676,
+      "sha256": "421397c7fd2e4f3cd28f099b2dd61086179a0c761a6470a751a3b363aa780721"
+    },
+    {
+      "path": "common/catalog-options/ssd-gm7-boot-repair/component.json",
+      "size": 810,
+      "sha256": "6b067b2d5708d01f3ea8c769647c1fe1777c9a874c7d7dd390af1f655aa78842"
+    },
+    {
+      "path": "common/catalog-options/wifi-intel/component.json",
+      "size": 594,
+      "sha256": "eeecb66411e312a666e5aee6262171fe3b8328fd620a6ef7ab50058f0271eb05"
+    },
+    {
+      "path": "common/catalog-options/wifi-mediatek/component.json",
+      "size": 609,
+      "sha256": "79964201e9fd456fa44a395d458810e33e2105ad35119e8eb0823fc65b912d0c"
+    },
+    {
+      "path": "common/catalog-options/wifi-realtek/component.json",
+      "size": 604,
+      "sha256": "2271ae5f7219fea8b2862a80c6721c1c42058a067cb7c8ea7f83652a14559312"
     },
     {
       "path": "common/components.md",
@@ -1114,6 +1184,11 @@
       "sha256": "c449aa6aab15a1c6ad9bf0efdf3bfe66f6435731677809da80644473f40f7719"
     },
     {
+      "path": "common/gpu/intel/xe/xevmafix-724/component.json",
+      "size": 614,
+      "sha256": "16a9f55292106641dd9a4b797f3221f0d465675c848c41128c1aa864b95b2bfb"
+    },
+    {
       "path": "common/gpu/intel/xe/xevmafix-724/final/load.py",
       "size": 3033,
       "sha256": "d39cda04906560f5d3e0a01d94c1d649e97920bb685573b96a43a827a06cda63"
@@ -1217,6 +1292,11 @@
       "path": "common/network/intel/be201/build-recipe.json",
       "size": 17916,
       "sha256": "d23fafbae52da609cb1ba84fc4032640b8e127ebf9ad6c6f94cc043530ba1c6a"
+    },
+    {
+      "path": "common/network/intel/be201/component.json",
+      "size": 580,
+      "sha256": "8c5091db56b34ddf8c426cd3fe19f5aea7f9060c1d475589916a46fa930adae4"
     },
     {
       "path": "common/network/intel/be201/input-map.json",
@@ -1579,6 +1659,11 @@
       "sha256": "9d7a5ba9152cefd818b8f63f8a839502197f9939678dbab49a8c6a73df0e18a9"
     },
     {
+      "path": "common/sensors/bosch/bmi260/gyro/component.json",
+      "size": 621,
+      "sha256": "5471d83a16ec1703b7fc375a6e4debbf5b608bcd05faad7ec169f53c9ba5a798"
+    },
+    {
       "path": "common/sensors/bosch/bmi260/gyro/licenses/GPL-2.0.txt",
       "size": 19125,
       "sha256": "454649ddc02b5cc098513cea28db6592b45ac0a906386287c4d48cf8dbde651c"
@@ -1719,14 +1804,19 @@
       "sha256": "d987dc428d39eaf250e1f94b267d7b213533bbfaa301e05cb54a85ff0869b827"
     },
     {
+      "path": "device.json",
+      "size": 281,
+      "sha256": "c0b4e7ae61b4773ec5f0c0e93eadbacd916114cef021fe7ca81ddabd814c9ae5"
+    },
+    {
       "path": "devices/onexplayer/oxp3.toon",
-      "size": 22978,
-      "sha256": "c2c2427b5e26a01d16e1805462fb4740e0b79c061f8a3fe5ab92ee57d41a199d"
+      "size": 23264,
+      "sha256": "0b5e13fee4efa6619960d20163f60e36f3e0436770ddca3ce744f8cc449a25f6"
     },
     {
       "path": "devices/onexplayer/x2-mini.toon",
-      "size": 19974,
-      "sha256": "48f0c905cde23d92c4354dc5a0de8d07db435a40a3f0e34f19216883f8477aca"
+      "size": 20306,
+      "sha256": "2d4c3328ac9ca956e9b4dfff64a29b92677de9d8aa12603899368caa50a07983"
     },
     {
       "path": "docs/ADAPTATIONS.md",
@@ -1779,9 +1869,19 @@
       "sha256": "e37e9d7ebc1401eb4d998b061db4c8fcee8192d8732958c0e48330ce69717a2e"
     },
     {
+      "path": "docs/component-catalog.md",
+      "size": 2374,
+      "sha256": "9a7a915677fe3a7c7045422b77b1e8c61f4beee2b6894e515c81ae9b3210069b"
+    },
+    {
       "path": "fingerprint-source-lock.json",
       "size": 4391,
       "sha256": "e21c367747cd4e2055b54cbf2eb9ca1b7b5c2c40f0ca2f75fc1f080feaba7285"
+    },
+    {
+      "path": "index.json",
+      "size": 10322,
+      "sha256": "eb5df2a83b78c9f78f423afded4a750274d46b7c3f5b451e46f0cbfe11736fc5"
     },
     {
       "path": "licenses/GPL-2.0.txt",
@@ -2179,9 +2279,14 @@
       "sha256": "ecd2401ea6b93c8ad0c5f3355b1a769794e8a56a74a32ab8d7a5b7095830d2a4"
     },
     {
+      "path": "scripts/generate-component-catalog.py",
+      "size": 7546,
+      "sha256": "b458885579fe17bc80c60affce3a4fb3502163ab56636915a11e63269b4fcb11"
+    },
+    {
       "path": "scripts/model-identity.py",
-      "size": 14488,
-      "sha256": "fa9f9de48b254ecadac50f7d80d2df33d3325c34f05bf6fe8f723dedf3113029"
+      "size": 15725,
+      "sha256": "9a942565262935c69ef7728a5553f79399b27374519b8aba70c024e2c183379e"
     },
     {
       "path": "scripts/prepare-current-inputs.py",
@@ -2220,8 +2325,8 @@
     },
     {
       "path": "source-files.txt",
-      "size": 53402,
-      "sha256": "12caa27ecdc7d363eca95711493e4d9043e44e4f23ff79bd2ff4deeeec646d80"
+      "size": 54405,
+      "sha256": "55cb83d1051d6d08cbdcbd6bababaa8ac9ab98679a3d23fec81f34c9a5bfda09"
     },
     {
       "path": "source-lock.json",
@@ -2242,6 +2347,11 @@
       "path": "tests/test_common_device_sources.py",
       "size": 4938,
       "sha256": "843e262074f862822a336e4922b845e675ba4752b73a5fa3b311d70143a1e367"
+    },
+    {
+      "path": "tests/test_component_catalog.py",
+      "size": 9885,
+      "sha256": "481fbb0f0b1cfc4376620a2e09236e88c5e8fb8c0e02070f8f4ee3074a83c6c2"
     },
     {
       "path": "tests/test_fingerprint_kde_pam.py",
@@ -2275,13 +2385,13 @@
     },
     {
       "path": "tests/test_index_models.py",
-      "size": 18075,
-      "sha256": "ac0404a969289dda8829ea424d6dd8ca625e1ac0d835b2ad740a1280a5c1b94d"
+      "size": 18365,
+      "sha256": "d2f31b5050b49c8c84995fd4d7204efbe69e43b07d1021b6ccf49f0746eea0d6"
     },
     {
       "path": "tests/test_model_identity.py",
-      "size": 15689,
-      "sha256": "84809200034f0e85c0de7ef5bd44ed9a4145e18e56e784ee13ea09fa0a308f85"
+      "size": 16228,
+      "sha256": "520ea9f1bae0dc61a36ab7a5b3e2e5682b3c59c6d68dda7b3bdf6e4876c2f4c4"
     },
     {
       "path": "tests/test_onexplayer_tdp_sources.py",

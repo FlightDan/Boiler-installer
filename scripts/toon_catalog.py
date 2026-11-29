@@ -47,7 +47,12 @@ def catalog_module(name):
 
 
 def device_sources(adaptations):
-    return sorted(Path(adaptations).glob('devices/*/*.toon'))
+    adaptations = Path(adaptations)
+    registry = local(adaptations, 'device.json')
+    if registry.is_file():
+        from protocol.adaptation_catalog import device_rows
+        return sorted(local(adaptations, row['source']) for row in device_rows(json_document(registry.read_bytes())))
+    return sorted(adaptations.glob('devices/*/*.toon'))
 
 
 OXP_CURRENT_VERSION='0.1.0-localtest.20261030.4'
@@ -123,9 +128,35 @@ def json_document(raw):
     return json.loads(raw,object_pairs_hook=pairs,parse_constant=lambda v: (_ for _ in ()).throw(CatalogError('Invalid JSON constant')))
 
 
+_DECODER_CACHE = {}
+FINGERPRINT_PRE_RELOCATION_LOCK_SHA256 = 'e21c367747cd4e2055b54cbf2eb9ca1b7b5c2c40f0ca2f75fc1f080feaba7285'
+FINGERPRINT_CANONICAL_LOCK_SHA256 = 'a08e1cad9a5d9586c80a0db968fef4f3a7cb10e789d9c352ee25b2897d59c0b7'
+
+
+def _decoder_stamp(adaptations):
+    lock_path = adaptations/'toon-parser-lock.json'
+    vendor = (adaptations/'vendor').absolute()
+    if not lock_path.is_file() or not vendor.is_dir():
+        return None
+    lock_stat = lock_path.stat()
+    members = []
+    for path in vendor.rglob('*'):
+        if path.is_symlink() or getattr(path, 'is_junction', lambda: False)():
+            return None
+        if path.is_file() and path.suffix != '.pyc' and '__pycache__' not in path.parts:
+            st = path.stat()
+            members.append((path.relative_to(vendor).as_posix(), st.st_size, st.st_mtime_ns))
+    members.sort()
+    return (str(adaptations.resolve()), lock_stat.st_size, lock_stat.st_mtime_ns, tuple(members))
+
+
 def decoder(adaptations=ADAPTATIONS):
     """Authenticate the vendored release files before loading executable code."""
     adaptations = Path(adaptations)
+    stamp = _decoder_stamp(adaptations)
+    cached = _DECODER_CACHE.get(stamp) if stamp is not None else None
+    if cached is not None and sys.modules.get('toon_format') is cached:
+        return cached
     lock = json_document((adaptations/'toon-parser-lock.json').read_bytes())
     require(lock.get('package')=='toon-format' and lock.get('version')=='1.2.0'
         and lock.get('spec')=='4.4','Unsupported TOON parser lock')
@@ -173,6 +204,8 @@ def decoder(adaptations=ADAPTATIONS):
     finally:
         sys.meta_path.remove(finder)
     require(toon_format.__version__=='1.2.0' and toon_format.__toon_spec__=='4.4','Unexpected TOON implementation')
+    if stamp is not None:
+        _DECODER_CACHE[stamp] = toon_format
     return toon_format
 
 
@@ -315,7 +348,12 @@ def validate_model(model, path):
     v2 = 'canonical_id' in model
     if v2:
         required |= {'canonical_id','legacy_aliases','device_record','device_record_path','resource_model'}
-    require(set(model) in (required,required|{'resource_model'}),'Unknown or missing model fields: '+str(path))
+    allowed = {'resource_model', 'catalog_components'} if v2 else {'resource_model'}
+    require(required <= set(model) <= required | allowed, 'Unknown or missing model fields: '+str(path))
+    from protocol.adaptation_catalog import IDENTITY
+    references = model.get('catalog_components', [])
+    require(isinstance(references, list) and all(isinstance(value, str) and IDENTITY.fullmatch(value) for value in references)
+        and len(set(references)) == len(references), 'Invalid model catalog component references')
     if 'resource_model' in model:
         resource=model['resource_model']
         if v2:
@@ -355,7 +393,8 @@ def validate_model(model, path):
     fields={'id','name','recommendation','default','dependencies','sources','status','notes'}
     valid_choice = catalog_module('model-identity').valid_component_choice
     for row in model['components']:
-        require(isinstance(row,dict) and set(row)==fields,'Invalid component fields')
+        require(isinstance(row,dict) and (set(row)==fields or v2 and set(row)==fields|{'catalog_id'}
+            and row['catalog_id'] in references), 'Invalid component fields')
         require(isinstance(row['id'],str) and re.fullmatch('[a-z][a-z0-9-]*',row['id']) and row['id'] not in components,'Duplicate/invalid component ID')
         require(valid_choice(model['id'], row), 'Guide recommendation cannot enable installation defaults')
         require(all(isinstance(row[k],str) and row[k] for k in ('name','status','notes')),'Missing component description/status')
@@ -364,6 +403,8 @@ def validate_model(model, path):
         for name in row['sources']: relative(name)
         require(row['recommendation']!='pending' or not row['sources'],'Missing implementation cannot claim sources')
         components[row['id']]=row
+    catalog_ids = [row['catalog_id'] for row in components.values() if 'catalog_id' in row]
+    require(len(catalog_ids) == len(set(catalog_ids)), 'Duplicate model catalog component mapping')
     for row in components.values():
         for name in row['dependencies']:
             require(name in components and components[name]['recommendation']!='excluded','Missing/excluded component dependency')
@@ -629,8 +670,9 @@ def check_sources(root, model, adaptations=None):
             require(path.is_file() and sha(path)==row['sha256'],'Missing/changed source lock: '+row['lock'])
         return True
     # Current canonical snapshots preserve historical lock bytes and record
-    # the one approved BMI source relocation separately.
+    # approved source relocations (BMI260 and FTE3600 sensor model paths).
     relocation={}
+    canonical_inventory={}
     index_path=adaptations/'model-source-files.json'
     if index_path.is_file():
         index=json_document(index_path.read_bytes())
@@ -640,6 +682,7 @@ def check_sources(root, model, adaptations=None):
             require(original.is_file() and original.stat().st_size==item['size'] and sha(original)==item['sha256'],
                 'Canonical source differs from inventory: '+item['path'])
             sources.add(item['path'])
+            canonical_inventory[item['path']]=item['sha256']
         migration=json_document(local(adaptations,'records/migrations/bmi260-source-relocation-20261103.json').read_bytes())
         require(migration.get('kind')=='BoilerSourceRelocation' and migration.get('schema_version')==1,'Invalid BMI source relocation')
         for item in migration['files']:
@@ -652,7 +695,13 @@ def check_sources(root, model, adaptations=None):
     for row in model['build']['materials']:
         path=(local(adaptations,row['lock'].removeprefix('adaptations/'))
               if row['lock'].startswith('adaptations/') else local(root,row['lock']))
-        require(path.is_file() and sha(path)==row['sha256'],'Missing/changed source lock: '+row['lock'])
+        expected_sha=row['sha256']
+        if (row['lock']=='adaptations/fingerprint-source-lock.json'
+                and expected_sha==FINGERPRINT_PRE_RELOCATION_LOCK_SHA256
+                and canonical_inventory.get('fingerprint-source-lock.json')==FINGERPRINT_CANONICAL_LOCK_SHA256
+                and 'records/migrations/fingerprint-sensor-model-paths-20261121.md' in canonical_inventory):
+            expected_sha=FINGERPRINT_CANONICAL_LOCK_SHA256
+        require(path.is_file() and sha(path)==expected_sha,'Missing/changed source lock: '+row['lock'])
         lock=json_document(path.read_bytes()); locks[row['lock']]=lock
         # Reviewed inventories use paths relative to adaptations. No recursive
         # scan imports sibling sources or changes the fixed public CPU baseline.
@@ -809,6 +858,11 @@ def build(root, model, output, complete=True, executor=None, input_paths=None, a
         require(executor is None,'Generic package must validate its actual output')
         if source_commit is not None:
             model=verified_git_source(model,adaptations or root/'adaptations',source_commit)
+        elif model.get('catalog_components'):
+            from protocol.adaptation_catalog import component_rows
+            index = component_rows(json_document(local(adaptations or root/'adaptations', 'index.json').read_bytes()))
+            require(all(index.get(identity, {}).get('installation', {}).get('kind') != 'engine-hooks-v1'
+                        for identity in model['catalog_components']), 'Catalog hook packaging requires an exact canonical source commit')
         return build_generic(root,model,output,adaptations or root/'adaptations')
     script,arguments=adapter(model)
     command=[sys.executable,'-I','-B',str(local(root,script))]
@@ -893,7 +947,8 @@ def verified_git_source(model, adaptations, commit):
     """Bind the unsigned candidate to exact committed canonical source bytes."""
     require(isinstance(commit,str) and re.fullmatch('[0-9a-f]{40}',commit),'Source commit must be a full Git commit')
     adaptations=Path(adaptations).absolute()
-    git=os.environ.get('BOILER_GIT_EXE','git')
+    from scripts.trusted_git import read_commit_blobs, resolve_git_executable
+    git=resolve_git_executable()
     def run(*args):
         return subprocess.check_output([str(git),'-C',str(adaptations),*args],stderr=subprocess.PIPE)
     try:
@@ -911,20 +966,99 @@ def verified_git_source(model, adaptations, commit):
         require(len(selected)==1,'Selected TOON source not found in checkout')
         path,raw=selected[0]
         names={path.relative_to(adaptations).as_posix(),model['source_inventory']}
+        if local(adaptations, 'device.json').is_file():
+            names.add('device.json')
         names.update(relative(row['path']) for row in model['build']['sources'])
         for row in raw.get('package',{}).get('components',[]):
             if isinstance(row,dict) and 'definition' in row: names.add(relative(row['definition']))
         for row in model['build']['materials']:
             require(row['lock'].startswith('adaptations/'),'Git-bound source lock must be in canonical checkout')
             names.add(relative(row['lock'].removeprefix('adaptations/')))
+        blobs=read_commit_blobs(adaptations,commit,sorted(names),git_exe=str(git))
         for name in names:
-            require(run('show',commit+':'+name)==local(adaptations,name).read_bytes(),
+            require(blobs[name]==local(adaptations,name).read_bytes(),
                 'Catalog file differs from exact Git commit: '+name)
-    except (subprocess.CalledProcessError,UnicodeError) as exc:
+        hooks = catalog_hook_sources(adaptations, commit, git, raw.get('catalog_components', []),
+                                     json_document(blobs[model['source_inventory']]))
+    except (subprocess.CalledProcessError,UnicodeError,ValueError) as exc:
+        if isinstance(exc,CatalogError): raise
         raise CatalogError('Cannot verify canonical Git source') from exc
     package=dict(model['package'],source=dict(kind='github',repository='FlightDan/Boiler-adaptations',commit=commit))
     package['trust']=dict(status='index-signature-required',official_release=False)
-    return dict(model,package=package)
+    return dict(model,package=package,catalog_hook_sources=hooks)
+
+
+def catalog_hook_sources(checkout, commit, git, references, inventory):
+    """Read only the explicitly requested, inventory-bound hooks from committed blobs."""
+    if not references:
+        return []
+    from protocol.adaptation_catalog import INDEX, component_rows, verify_detail
+    from protocol.local import _script_name
+    from scripts.trusted_git import read_commit_blobs
+    files = {row['path']: row for row in inventory['files']}
+
+    def read(names):
+        result = read_commit_blobs(checkout, commit, sorted(names), git_exe=git)
+        for name, raw in result.items():
+            row = files.get(name)
+            require(row and len(raw) == row['size'] and hashlib.sha256(raw).hexdigest() == row['sha256'],
+                    'Catalog hook source differs from its canonical inventory: ' + name)
+        return result
+
+    index = component_rows(json_document(read([INDEX])[INDEX]))
+    require(all(identity in index for identity in references), 'Unknown catalog component selected by model')
+    entries = [index[identity] for identity in references if index[identity]['installation']['kind'] == 'engine-hooks-v1']
+    if not entries:
+        return []
+    descriptors = read(entry['path'] for entry in entries)
+    result = []
+    for entry in entries:
+        detail = verify_detail(json_document(descriptors[entry['path']]), entry)
+        install = detail['installation']
+        path = entry['path'].removesuffix('component.json') + install['script']
+        raw = read([path])[path]
+        _script_name(raw, entry['name']['en'])
+        result.append((entry['id'], entry['name'], install['version'], raw))
+    return result
+
+
+def stage_catalog_hooks(package, manifest, hooks, model_components):
+    from protocol.local import _script_wrapper
+    inventory = list(manifest['files'])
+    components = list(manifest['components'])
+    guides = {row['id']: row for row in model_components}
+    declarations = {row['catalog_id']: row for row in model_components if 'catalog_id' in row}
+    packaged = {row['id'] for row in components}
+    available = packaged | {identity for identity, _, _, _ in hooks}
+
+    def package_dependency(name):
+        catalog_id = guides[name].get('catalog_id')
+        if catalog_id in available:
+            return catalog_id
+        # Legacy guides use the unqualified ID of a component already in the package definition.
+        matches = [identity for identity in packaged if identity.split(':', 1)[-1] == name]
+        require(len(matches) == 1, 'Missing or ambiguous packaged catalog hook dependency: ' + name)
+        return matches[0]
+
+    for identity, name, version, script in hooks:
+        require(all(row['id'] != identity for row in components), 'Duplicate catalog hook in model package: ' + identity)
+        declaration = declarations.get(identity, {})
+        dependencies = [package_dependency(name) for name in declaration.get('dependencies', [])]
+        folder = 'scripts/catalog/' + identity.replace(':', '/') + '/'
+        entrypoints = {phase: folder + phase + '.sh' for phase in ('apply', 'verify', 'restore')}
+        sources = {folder+'device.sh':script, **{name:_script_wrapper(phase) for phase,name in entrypoints.items()}}
+        for path, raw in sources.items():
+            destination = local(package, path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open('xb') as stream:
+                stream.write(raw)
+            inventory.append(dict(path=path, size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+        component = dict(schema_version=1, kind='ComponentManifest', id=identity, name=name,
+            version=version, default=declaration.get('default', True), optional=True, files=[], hooks=entrypoints)
+        if dependencies:
+            component['requires'] = dependencies
+        components.append(component)
+    return dict(manifest, files=inventory, components=components)
 
 
 def build_generic(root, model, output, adaptations):
@@ -936,7 +1070,10 @@ def build_generic(root, model, output, adaptations):
     for row in model['build']['sources']:
         target=local(package,row['source']); target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(local(adaptations,row['path']),target)
-    (package/'manifest.json').write_bytes(json_bytes(model['package']))
+    manifest = model['package']
+    if model.get('catalog_hook_sources'):
+        manifest = stage_catalog_hooks(package, manifest, model['catalog_hook_sources'], model['components'])
+    (package/'manifest.json').write_bytes(json_bytes(manifest))
     from protocol.manifest import validate_package
     manifest=validate_package(package,allow_unsigned=True)
     spec=importlib.util.spec_from_file_location('_generic_package_builder',local(root,'scripts/build-device-package.py'))

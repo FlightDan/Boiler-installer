@@ -1,0 +1,340 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentCatalog",
+  "components": [
+    {
+      "id": "bluetooth:intel",
+      "name": {
+        "en": "Intel Bluetooth firmware",
+        "zh": "Intel 蓝牙固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared Intel Bluetooth firmware for compatible adapters.",
+        "zh": "Intel 蓝牙 通用固件，适用于兼容的无线网卡。"
+      },
+      "path": "common/catalog-options/bluetooth-intel/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "bluetooth:mediatek",
+      "name": {
+        "en": "MediaTek Bluetooth firmware",
+        "zh": "MediaTek 蓝牙固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared MediaTek Bluetooth firmware for compatible adapters.",
+        "zh": "MediaTek 蓝牙 通用固件，适用于兼容的无线网卡。"
+      },
+      "path": "common/catalog-options/bluetooth-mediatek/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "bluetooth:realtek",
+      "name": {
+        "en": "Realtek Bluetooth firmware",
+        "zh": "Realtek 蓝牙固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared Realtek Bluetooth firmware for compatible adapters.",
+        "zh": "Realtek 蓝牙 通用固件，适用于兼容的无线网卡。"
+      },
+      "path": "common/catalog-options/bluetooth-realtek/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "core:decky",
+      "name": {
+        "en": "Decky Loader (offline)",
+        "zh": "Decky Loader（离线安装）"
+      },
+      "category": "plugins",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/core-decky/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "plugins",
+        "default": true,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "core:maintenance",
+      "name": {
+        "en": "Boiler generic maintenance",
+        "zh": "Boiler 通用维护工具"
+      },
+      "category": "plugins",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/core-maintenance/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "plugins",
+        "default": true,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "cpufreq:amd",
+      "name": {
+        "en": "AMD CPU frequency",
+        "zh": "AMD CPU 调频"
+      },
+      "category": "cpu",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/cpufreq-amd/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": [
+          "core:maintenance"
+        ]
+      },
+      "tests": []
+    },
+    {
+      "id": "cpufreq:intel",
+      "name": {
+        "en": "Intel CPU frequency",
+        "zh": "Intel CPU 调频"
+      },
+      "category": "cpu",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/cpufreq-intel/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": [
+          "core:maintenance"
+        ]
+      },
+      "tests": []
+    },
+    {
+      "id": "microcode:amd",
+      "name": {
+        "en": "AMD CPU microcode",
+        "zh": "AMD CPU 微码"
+      },
+      "category": "cpu",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/microcode-amd/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "microcode:intel",
+      "name": {
+        "en": "Intel CPU microcode",
+        "zh": "Intel CPU 微码"
+      },
+      "category": "cpu",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/microcode-intel/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "resource:bmi260-gyro",
+      "name": {
+        "en": "Bosch BMI260 gyroscope",
+        "zh": "Bosch BMI260 陀螺仪"
+      },
+      "category": "hardware",
+      "description": {
+        "en": "Source record; runtime integration and hardware acceptance are separate.",
+        "zh": "源码记录；运行时接入和硬件验收分别确认。"
+      },
+      "path": "common/sensors/bosch/bmi260/gyro/component.json",
+      "installation": {
+        "kind": "source-only"
+      },
+      "tests": []
+    },
+    {
+      "id": "resource:intel-be201-firmware",
+      "name": {
+        "en": "Intel BE201 firmware",
+        "zh": "Intel BE201 固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared Intel BE201 c106 Wi-Fi and Bluetooth firmware.",
+        "zh": "Intel BE201 c106 Wi-Fi 与蓝牙通用固件。"
+      },
+      "path": "common/network/intel/be201/component.json",
+      "installation": {
+        "kind": "source-only"
+      },
+      "tests": []
+    },
+    {
+      "id": "resource:intel-xevmafix-724",
+      "name": {
+        "en": "Intel Xe VMA fix",
+        "zh": "Intel Xe VMA 修复"
+      },
+      "category": "gpu",
+      "description": {
+        "en": "Source record; runtime integration and hardware acceptance are separate.",
+        "zh": "源码记录；运行时接入和硬件验收分别确认。"
+      },
+      "path": "common/gpu/intel/xe/xevmafix-724/component.json",
+      "installation": {
+        "kind": "source-only"
+      },
+      "tests": []
+    },
+    {
+      "id": "resource:oxp3-speaker-route",
+      "name": {
+        "en": "Realtek ALC245 speaker route",
+        "zh": "Realtek ALC245 扬声器路由"
+      },
+      "category": "hardware",
+      "description": {
+        "en": "Source record; runtime integration and hardware acceptance are separate.",
+        "zh": "源码记录；运行时接入和硬件验收分别确认。"
+      },
+      "path": "common/audio/realtek/alc245/speaker-route/component.json",
+      "installation": {
+        "kind": "source-only"
+      },
+      "tests": []
+    },
+    {
+      "id": "ssd:gm7-boot-repair",
+      "name": {
+        "en": "Predator GM7 1TB SSD boot repair (reviewed destination)",
+        "zh": "Predator GM7 1TB SSD 启动修复（已确认目标）"
+      },
+      "category": "hardware",
+      "description": {
+        "en": "Existing installer option; availability and execution are determined by the installer.",
+        "zh": "现有安装器选项；可用性和执行由安装器决定。"
+      },
+      "path": "common/catalog-options/ssd-gm7-boot-repair/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": [
+          "core:maintenance"
+        ]
+      },
+      "tests": []
+    },
+    {
+      "id": "wifi:intel",
+      "name": {
+        "en": "Intel Wi-Fi firmware",
+        "zh": "Intel Wi-Fi 固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared Intel Wi-Fi firmware for compatible adapters.",
+        "zh": "Intel Wi-Fi 通用固件，适用于兼容的无线网卡。"
+      },
+      "path": "common/catalog-options/wifi-intel/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "wifi:mediatek",
+      "name": {
+        "en": "MediaTek Wi-Fi firmware",
+        "zh": "MediaTek Wi-Fi 固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared MediaTek Wi-Fi firmware for compatible adapters.",
+        "zh": "MediaTek Wi-Fi 通用固件，适用于兼容的无线网卡。"
+      },
+      "path": "common/catalog-options/wifi-mediatek/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    },
+    {
+      "id": "wifi:realtek",
+      "name": {
+        "en": "Realtek Wi-Fi firmware",
+        "zh": "Realtek Wi-Fi 固件"
+      },
+      "category": "wireless",
+      "description": {
+        "en": "Shared Realtek Wi-Fi firmware for compatible adapters.",
+        "zh": "Realtek Wi-Fi 通用固件，适用于兼容的无线网卡。"
+      },
+      "path": "common/catalog-options/wifi-realtek/component.json",
+      "installation": {
+        "kind": "installer-option",
+        "group": "repairs",
+        "default": false,
+        "dependencies": []
+      },
+      "tests": []
+    }
+  ]
+}

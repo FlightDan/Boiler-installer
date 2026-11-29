@@ -121,6 +121,10 @@ class MultiIndexTests(unittest.TestCase):
         source = self.repo/'devices/example/handheld.toon'
         source.parent.mkdir()
         source.write_text(toon.dumps(model)+'\n', encoding='utf-8', newline='\n')
+        registry_path = self.repo/'device.json'
+        registry = json.loads(registry_path.read_text(encoding='utf-8'))
+        registry['devices'].append({'id': model_id, 'source': 'devices/example/handheld.toon'})
+        registry_path.write_text(json.dumps(registry), encoding='utf-8')
         identity.generate(self.repo)
         git = ['git', '-C', str(self.repo)]
         subprocess.run([*git, 'add', '.'], check=True)

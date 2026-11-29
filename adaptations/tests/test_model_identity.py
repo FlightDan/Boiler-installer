@@ -19,6 +19,7 @@ class IdentityTests(unittest.TestCase):
         shutil.copytree(ROOT/'brands/onexplayer/oxp3', self.root/'brands/onexplayer/oxp3')
         shutil.copytree(ROOT/'brands/onexplayer/x2-mini', self.root/'brands/onexplayer/x2-mini')
         shutil.copytree(ROOT/'devices', self.root/'devices')
+        shutil.copy2(ROOT/'device.json', self.root/'device.json')
         shutil.copytree(ROOT/'vendor', self.root/'vendor')
         shutil.copy2(ROOT/'toon-parser-lock.json', self.root/'toon-parser-lock.json')
         shutil.copy2(ROOT/'common-device-source-index.json', self.root/'common-device-source-index.json')
@@ -46,6 +47,12 @@ class IdentityTests(unittest.TestCase):
 
     def save(self, path, model):
         path.write_text(identity.common.toon_format.dumps(model)+'\n', encoding='utf-8')
+        registry_path = self.root/'device.json'
+        registry = json.loads(registry_path.read_text(encoding='utf-8'))
+        source = path.relative_to(self.root).as_posix()
+        if source.startswith('devices/') and not any(r['source'] == source for r in registry['devices']):
+            registry['devices'].append({'id': 'device:' + path.parent.name + '-' + path.stem, 'source': source})
+            registry_path.write_text(json.dumps(registry), encoding='utf-8')
 
     def test_old_records_and_reproducible_views(self):
         identity.generate(self.root)

@@ -150,17 +150,28 @@ internal static class WirelessOptionsChecks
             options.WirelessHardwareReader = () => { Interlocked.Increment(ref reads); return [Radio("Intel Wi-Fi 6 AX201", "Intel", "PCI\\VEN_8086&DEV_06F0", false)]; };
             options.GraphicsHardwareReader = () => { Interlocked.Increment(ref reads); return new(["graphics:intel-258v"], ["Intel Arc 140V"], 0); };
             options.CpuHardwareReader = () => "GenuineIntel";
+            async Task ClickAutoSelect()
+            {
+                Field<Button>("currentHardwareDetectButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.WhenAll(options.ActiveWirelessDetection, options.ActiveGraphicsDetection, options.ActiveCpuDetection);
+                for (var attempt = 0; attempt < 100 && Field<bool>("currentHardwareDetectionBusy"); attempt++) await Task.Delay(10);
+                require(!Field<bool>("currentHardwareDetectionBusy"), "explicit-hardware-match-finishes");
+            }
+            void ReviewSelectedDisk()
+            {
+                picker.Partitions.SelectedItem = picker.Partitions.Items.Cast<PartitionRow>().First(row => row.Space != null);
+                picker.CapacityInput.Text = "128";
+                typeof(MainWindow).GetField("acknowledgedSelection", flags)!.SetValue(window, picker.Selection);
+                Call("SyncCurrentHardwareTarget"); window.PreviewStep(2);
+            }
             window.PreviewStep(2); options.Refresh();
             require(reads == 0 && !options.HasHardwareTarget, "generic-entry-without-target-does-not-scan");
-            picker.LoadSnapshot(PartitionInventory.ExampleJson, false);
-            picker.Partitions.SelectedItem = picker.Partitions.Items.Cast<PartitionRow>().First(row => row.Space != null);
-            picker.CapacityInput.Text = "128";
-            typeof(MainWindow).GetField("acknowledgedSelection", flags)!.SetValue(window, picker.Selection);
-            Call("SyncCurrentHardwareTarget"); window.PreviewStep(2); Call("RefreshCurrentHardwareUi");
-            require(options.HasHardwareTarget && reads == 0, "confirmed-target-entry-does-not-scan");
-            Field<Button>("currentHardwareDetectButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Task.WhenAll(options.ActiveWirelessDetection, options.ActiveGraphicsDetection, options.ActiveCpuDetection);
-            for (var attempt = 0; attempt < 100 && Field<bool>("currentHardwareDetectionBusy"); attempt++) await Task.Delay(10);
+            await ClickAutoSelect();
+            require(reads == 0 && options.Selection.GraphicsProfile == null, "unconfirmed-target-button-does-not-auto-select");
+            picker.LoadSnapshot(PartitionPickerChecks.ExampleWithExternalDisk(), false);
+            ReviewSelectedDisk();
+            require(options.HasLocalHardwareTarget && reads == 0, "confirmed-target-entry-does-not-scan");
+            await ClickAutoSelect();
             require(reads == 2 && options.Selection.Repairs.Contains("wifi:intel") && options.Selection.Repairs.Contains("microcode:intel")
                 && options.Selection.Repairs.Contains("cpufreq:intel") && options.Selection.Plugins.Contains("core:maintenance") && options.Selection.GraphicsProfile == "graphics:intel-258v",
                 "explicit-main-window-detect-selects-wireless-and-family-graphics");
@@ -170,10 +181,21 @@ internal static class WirelessOptionsChecks
             var visualEvidence = path;
             try { await BoilerUiChecks.CaptureAsync((FrameworkElement)window.Content, path); }
             catch (IOException error) { visualEvidence = "blocked: " + error.Message; }
+            options.OptionBoxes["wifi:intel"].IsChecked = false;
+            await ClickAutoSelect();
+            require(reads == 4 && !options.Selection.Repairs.Contains("wifi:intel"), "repeat-auto-select-preserves-explicit-opt-out");
+            picker.Disks.SelectedIndex = 1;
+            ReviewSelectedDisk();
+            require(picker.TargetKind == InstallationTargetKind.ExternalDisk && options.HasHardwareTarget && !options.HasLocalHardwareTarget,
+                "confirmed-external-target-retains-own-preference-context");
+            await ClickAutoSelect();
+            require(reads == 4 && !options.Selection.Repairs.Any(id => InstallerOptions.WirelessComponents.Contains(id) || InstallerOptions.IsCpuOption(id))
+                && options.Selection.GraphicsProfile == null, "confirmed-external-target-button-does-not-auto-select-host-hardware");
+            picker.Disks.SelectedIndex = 0;
+            ReviewSelectedDisk();
             options.SetWirelessContext("custom", true);
-            Field<Button>("currentHardwareDetectButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for (var attempt = 0; attempt < 100 && Field<bool>("currentHardwareDetectionBusy"); attempt++) await Task.Delay(10);
-            require(reads == 2 && !options.Selection.Repairs.Any(id => InstallerOptions.WirelessComponents.Contains(id) || InstallerOptions.IsCpuOption(id)) && options.Selection.GraphicsProfile == null,
+            await ClickAutoSelect();
+            require(reads == 4 && !options.Selection.Repairs.Any(id => InstallerOptions.WirelessComponents.Contains(id) || InstallerOptions.IsCpuOption(id)) && options.Selection.GraphicsProfile == null,
                 "model-context-detect-remains-informational");
             return visualEvidence;
         }

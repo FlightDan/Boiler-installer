@@ -13,7 +13,7 @@ import tempfile
 from protocol import ProtocolError, compatible, validate_package
 from protocol.manifest import MAX_MANIFEST, load_json, confined, validate_manifest, verify_file
 from protocol.model_catalog import ROOT, MODELS, bundled_model_package
-from .engine import Engine, MaintenanceError, _atomic, _read, _sync_dir
+from .engine import Engine, MaintenanceError, _atomic, _read, _runtime_bytes, _sync_dir
 from .adoption_blobs import observe, _directory, _target_user, _file
 from .updates import target_environment, _digest, _guest_path, _regular_stream
 from . import models
@@ -22,8 +22,8 @@ from . import onexplayer_microcode as microcode
 
 GAMESCOPE_COMPONENT = 'x2-mini:gamescope-env'
 GAMESCOPE_TARGET = 'home/deck/.config/systemd/user/gamescope-session.service.d/90-oxp3-desktop-env-isolation.conf'
-GAMESCOPE_SHA256 = '9616729dac8be729b56bd201b8cfbbb1fcd0eb2fb7163944638306856e85a13b'
 GAMESCOPE_KERNEL = '7.2.4-valve1-1-neptune-72-g5ab4af5e2eb9'
+DEFAULT_STEAMOS_BUILD = '20260924.1000'
 SLOT_SWITCH_COMPONENT = 'x2-mini:slot-switch'
 FINGERPRINT_COMPONENT = 'oxp3:fingerprint-unlock'
 SLEEP_COMPONENT = 'boiler:s2s4'
@@ -58,7 +58,31 @@ FINGERPRINT_CONFLICTS = ('usr/lib/systemd/system/fprintd.service', 'etc/systemd/
     'usr/share/dbus-1/system-services/net.reactivated.Fprint.service',
     'etc/dbus-1/system.d/net.reactivated.Fprint.conf')
 SLOT_SWITCH_TOOLS = ('python3', 'pkexec', 'kdialog', 'steamos-bootconf', 'systemctl', 'busctl')
-SLOT_SWITCH_FILES = {'home/.oxp3-slot-switch/boot.py': (20555, '94d98f74d6025d79d2f6af07d59657117c6a80316e591e235d4e4e9ab75dcf85', 420), 'home/.oxp3-slot-switch/desktop.py': (9643, 'ebfc65ff86e4dcf33011d1884e487fee00b072c134fb1fc0815d7d841cf0294d', 420), 'home/.oxp3-slot-switch/oxp3-switch-slot': (75, '4d58916cc7d5d31405d0d189e2ea7963c8d8a29776242bf8dd967e38c421dd46', 493), 'etc/polkit-1/rules.d/49-oxp3-slot-switch.rules': (298, 'f95d37f73f87532e6827a2e50cd03f86703a2def50fe036f9e54a280f155c317', 420), 'home/deck/Desktop/oxp3-slot-switch.desktop': (236, '05c6039b3d12cf633c846da62c9a28f5cae98b179ca2e0985960451520822b4a', 493), 'home/deck/.local/share/applications/oxp3-slot-switch.desktop': (236, '05c6039b3d12cf633c846da62c9a28f5cae98b179ca2e0985960451520822b4a', 493), 'usr/share/licenses/boiler-x2-slot-switch/LICENSE-MIT': (1070, '1959942e9e263938024cbd4d8c63bba342647877777dd48056c467672dcb915a', 420)}
+_SLOT_SWITCH_LAYOUT = (
+    ('shared-adaptations/slot-switch/000.bin', 'home/.oxp3-slot-switch/boot.py', 0o644),
+    ('shared-adaptations/slot-switch/001.bin', 'home/.oxp3-slot-switch/desktop.py', 0o644),
+    ('shared-adaptations/slot-switch/002.bin', 'home/.oxp3-slot-switch/oxp3-switch-slot', 0o755),
+    ('shared-adaptations/slot-switch/003.bin', 'etc/polkit-1/rules.d/49-oxp3-slot-switch.rules', 0o644),
+    ('shared-adaptations/slot-switch/004.bin', 'home/deck/Desktop/oxp3-slot-switch.desktop', 0o755),
+    ('shared-adaptations/slot-switch/005.bin', 'home/deck/.local/share/applications/oxp3-slot-switch.desktop', 0o755),
+    ('shared-adaptations/slot-switch/006.bin', 'usr/share/licenses/boiler-x2-slot-switch/LICENSE-MIT', 0o644),
+)
+
+
+def _load_x2_shared_lock():
+    rows = {
+        row['output']: row
+        for row in json.loads(_runtime_bytes('adaptations/brands/onexplayer/x2-mini/bridge/source-lock.json'))['inputs']
+    }
+    gamescope = rows['shared-adaptations/gamescope-env/000.bin']
+    slot_files = {
+        target: (rows[output]['size'], rows[output]['sha256'], mode)
+        for output, target, mode in _SLOT_SWITCH_LAYOUT
+    }
+    return gamescope['size'], gamescope['sha256'], slot_files
+
+
+GAMESCOPE_SIZE, GAMESCOPE_SHA256, SLOT_SWITCH_FILES = _load_x2_shared_lock()
 X2_STATIC_ADDITIONS = frozenset((GAMESCOPE_COMPONENT, SLOT_SWITCH_COMPONENT))
 X2_KEYBOARD_COMPONENT = 'x2-mini:keyboard'
 X2_ADDITIVE_ADDITIONS = X2_STATIC_ADDITIONS | {X2_KEYBOARD_COMPONENT}
@@ -68,12 +92,24 @@ X2_ADDITIVE_BASES = frozenset((
 ))
 
 
+def _matches_component_baseline(env, component):
+    compat = component.get('compatibility') or {}
+    effective_compat = {
+        'architectures': compat.get('architectures') or ['x86_64'],
+        'os_ids': compat.get('os_ids') or ['steamos'],
+        'os_versions': compat.get('os_versions') or ['3.10'],
+        'os_builds': compat.get('os_builds') or [DEFAULT_STEAMOS_BUILD],
+        'kernels': compat.get('kernels') or [GAMESCOPE_KERNEL],
+    }
+    return compatible(dict(component, compatibility=effective_compat), env)
+
+
 def check_gamescope_component_shape(component):
     rows = component.get('files', [])
     if (component.get('id') != GAMESCOPE_COMPONENT or component.get('hooks') or component.get('default') is not False
             or component.get('selection_policy') != 'explicit-opt-in' or len(rows) != 1
             or rows[0].get('target') != GAMESCOPE_TARGET
-            or rows[0].get('sha256') != GAMESCOPE_SHA256 or rows[0].get('size') != 222 or rows[0].get('mode') != 0o644):
+            or rows[0].get('sha256') != GAMESCOPE_SHA256 or rows[0].get('size') != GAMESCOPE_SIZE or rows[0].get('mode') != 0o644):
         raise MaintenanceError('Unexpected X2 gamescope environment component')
 
 
@@ -83,9 +119,7 @@ def check_gamescope_component(engine, component):
         return
     check_gamescope_component_shape(component)
     env = target_environment(engine.root)
-    if (env.get('architecture') != 'x86_64' or env.get('os_id') != 'steamos'
-            or env.get('os_version') != '3.10' or env.get('os_build') != '20260924.1000'
-            or env.get('kernels') != [GAMESCOPE_KERNEL]):
+    if not _matches_component_baseline(env, component):
         raise MaintenanceError('X2 gamescope environment requires the exact accepted SteamOS baseline')
     # These are image-owned paths; never follow a host or guest redirect here.
     for relative in ('usr/lib/systemd/user/gamescope-session.service', 'usr/bin/systemctl'):
@@ -118,9 +152,7 @@ def check_slot_switch_component(engine, component):
         return
     check_slot_switch_shape(component)
     env = target_environment(engine.root)
-    if (env.get('architecture') != 'x86_64' or env.get('os_id') != 'steamos'
-            or env.get('os_version') != '3.10' or env.get('os_build') != '20260924.1000'
-            or env.get('kernels') != [GAMESCOPE_KERNEL]):
+    if not _matches_component_baseline(env, component):
         raise MaintenanceError('X2 slot switch requires the exact accepted SteamOS baseline')
     # Resolve links in the image namespace, then use the existing root-owned,
     # no-follow regular-file reader. Never execute guest binaries during staging.
@@ -171,14 +203,29 @@ def guard_sleep_restore(engine, component_id):
             raise MaintenanceError('Turn off S4 and clean its swap and EFI configuration before restoring Boiler S2/S4 switcher')
 
 
+def _fingerprint_rule_for(identity):
+    if identity in FINGERPRINT_RULES:
+        return FINGERPRINT_RULES[identity]
+    slug = identity.removeprefix('device:') if isinstance(identity, str) and identity.startswith('device:') else ''
+    if re.fullmatch(r'[a-z0-9][a-z0-9-]*', slug):
+        return f'etc/udev/rules.d/69-boiler-{slug}-fingerprint.rules'
+    return None
+
+
+def _is_fingerprint_rule(target):
+    return (target in FINGERPRINT_RULES.values()
+            or bool(isinstance(target, str) and re.fullmatch(r'etc/udev/rules\.d/69-boiler-[a-z0-9][a-z0-9-]*-fingerprint\.rules', target)))
+
+
 def check_fingerprint_model(component, identity):
     if component.get('id') != FINGERPRINT_COMPONENT:
         return
     targets = {row.get('target') for row in component.get('files', [])}
-    rule = FINGERPRINT_RULES.get(identity)
+    rule = _fingerprint_rule_for(identity)
+    rule_targets = {t for t in targets if _is_fingerprint_rule(t)}
     ids = component.get('compatibility', {}).get('device_ids')
     historical = identity == 'device:oxp3' and ids is None and component.get('default') is False and component.get('selection_policy') == 'explicit-opt-in'
-    if not rule or targets.intersection(FINGERPRINT_RULES.values()) != {rule} or (not historical and ids != [identity.removeprefix('device:')]):
+    if not rule or rule_targets != {rule} or (not historical and ids != [identity.removeprefix('device:')]):
         raise MaintenanceError('Fingerprint component does not match model package')
 
 
@@ -191,8 +238,9 @@ def check_fingerprint_component(engine, component):
         raise MaintenanceError('Unexpected fingerprint component options')
     rows = component.get('files', [])
     targets = [row.get('target') for row in rows]
+    rule_targets = {t for t in targets if _is_fingerprint_rule(t)}
     if (len(targets) != len(set(targets)) or not FINGERPRINT_FIXED <= set(targets)
-            or len(set(targets).intersection(FINGERPRINT_RULES.values())) != 1):
+            or len(rule_targets) != 1):
         raise MaintenanceError('Incomplete fingerprint component')
     required = {FINGERPRINT_NATIVE+'libexec/fprintd', *(FINGERPRINT_NATIVE+'bin/fprintd-'+x for x in ('verify','enroll','list','delete'))}
     if not required <= set(targets):
@@ -201,13 +249,13 @@ def check_fingerprint_component(engine, component):
     if keyboard and keyboard != FINGERPRINT_KEYBOARD:
         raise MaintenanceError('Incomplete fingerprint keyboard runtime')
     fte3600 = {row['target']: row.get('mode', 0o644) for row in rows if row['target'] in FINGERPRINT_FTE3600}
-    if fte3600 and (fte3600 != FINGERPRINT_FTE3600 or FINGERPRINT_RULES['device:x2-mini'] not in targets):
+    if fte3600 and (fte3600 != FINGERPRINT_FTE3600 or FINGERPRINT_RULES['device:oxp3'] in targets):
         raise MaintenanceError('Invalid X2 Mini FTE3600 runtime')
     for target in targets:
         relative = target.removeprefix(FINGERPRINT_NATIVE)
         native = target.startswith(FINGERPRINT_NATIVE) and (relative in {'libexec/fprintd', *(f'bin/fprintd-{x}' for x in ('verify','enroll','list','delete'))}
             or relative.startswith('lib/') and '/' not in relative[4:])
-        if (target not in FINGERPRINT_FIXED and target not in FINGERPRINT_RULES.values()
+        if (target not in FINGERPRINT_FIXED and not _is_fingerprint_rule(target)
                 and not native and target not in keyboard and target not in fte3600):
             raise MaintenanceError('Unexpected fingerprint target')
     state = engine._state()
@@ -321,15 +369,18 @@ def _retain_microcode(engine, item):
                 name = row['source']
                 with _regular_stream(confined(source, name)) as stream:
                     data = stream.read(row['size'] + 1)
+                if len(data) != row['size'] or hashlib.sha256(data).hexdigest() != row['sha256']:
+                    from protocol.manifest import ProtocolError
+                    raise ProtocolError('File missing or size mismatch' if len(data) != row['size'] else 'File hash mismatch')
                 member = confined(snapshot, name)
                 member.parent.mkdir(parents=True, exist_ok=True)
                 _atomic(member, data, 0o600)
-                verify_file(member, row)
             snapshot.rename(target)
             _sync_dir(parent)
-    _microcode_manifest(target, anchor)
-    for row in item['component']['files']:
-        verify_file(confined(target, row['source']), row)
+    else:
+        _microcode_manifest(target, anchor)
+        for row in item['component']['files']:
+            verify_file(confined(target, row['source']), row)
     return target
 
 
@@ -359,7 +410,7 @@ def _check_live_microcode_model(engine, package):
 
 def _microcode_item(identity, engine, base, runtime_root):
     """Select the independently retained provider without migrating the model."""
-    if identity not in ('device:oxp3', 'device:x2-mini'):
+    if not isinstance(identity, str) or not re.fullmatch(r'device:[a-z0-9][a-z0-9_.-]*', identity):
         return None
     pointer = _microcode_pointer(engine, identity)
     retained = os.path.lexists(pointer)

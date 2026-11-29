@@ -331,8 +331,13 @@ def download(catalog_path, plan_path, output, core_payload, cache_root, lock_roo
         integration = temporary / 'integration'; integration.mkdir()
         for source, data in local.items():
             destination = integration / relative(source); destination.parent.mkdir(parents=True, exist_ok=True); destination.write_bytes(data)
+        verified_blobs = {}
         for record, original in materialize:
-            data = cached_bytes(original, cache_root, fetch or fetch_bytes)
+            blob_key = (original['sha256'], original['git_blob'], original['size'])
+            data = verified_blobs.get(blob_key)
+            if data is None:
+                data = cached_bytes(original, cache_root, fetch or fetch_bytes)
+                verified_blobs[blob_key] = data
             destination = integration / relative(record['source'])
             destination.parent.mkdir(parents=True, exist_ok=True); destination.write_bytes(data)
         (integration / 'manifest.json').write_bytes(catalog_data)

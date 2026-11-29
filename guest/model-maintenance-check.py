@@ -113,7 +113,18 @@ try:
         if not capabilities[identity]['available']:
             raise RuntimeError(identity + ': ' + capabilities[identity]['reason'])
     assert not capabilities['oxp3:split-lock']['available']
-    assert not models.options(root,'device:x2-mini',trust_local_test=True,runtime_root=runtime)['executable']
+    untrusted_x2 = models.options(root,'device:x2-mini',trust_local_test=False,runtime_root=runtime)
+    assert not untrusted_x2['executable'] and untrusted_x2.get('retained_local_test_available') is False
+    if (runtime/'cache/model-bundles/manifest.json').exists():
+        assert not models.options(root,'device:x2-mini',trust_local_test=True,runtime_root=runtime)['executable']
+    else:
+        from protocol.manifest import ProtocolError
+        try:
+            models.options(root,'device:x2-mini',trust_local_test=True,runtime_root=runtime)
+        except ProtocolError as exc:
+            assert 'not bundled' in str(exc)
+        else:
+            raise AssertionError('Expected unselected unbundled model to have no retained package')
     steps, receipts = [], []
     def action(name):
         print('BOILER_LINUX_MODEL_STEP=begin-'+name,flush=True)
@@ -136,17 +147,29 @@ try:
     finally:
         changed.write_bytes(saved)
     steps.append('modified-file-is-verification-failure')
+    pointer_path = root/'var/lib/boiler/maintenance/models/package-oxp3.json'
+    pointer = json.loads(pointer_path.read_text(encoding='utf-8'))
+    assert pointer.get('model_id') == 'device:oxp3'
+    assert pointer.get('manifest_sha256') == view['package']['manifest_sha256']
+    retained_dir = root/'var/lib/boiler/maintenance/models/packages'/pointer['manifest_sha256']
+    assert retained_dir.is_dir() and (retained_dir/'manifest.json').is_file()
     bundle = runtime/'cache/model-bundles/packages/oxp3'
-    hidden = bundle.with_name('oxp3.qa-hidden')
-    if hidden.exists():
-        raise RuntimeError('Unexpected QA cache backup exists')
-    bundle.rename(hidden)
-    try:
+    if bundle.exists():
+        hidden = bundle.with_name('oxp3.qa-hidden')
+        if hidden.exists():
+            raise RuntimeError('Unexpected QA cache backup exists')
+        bundle.rename(hidden)
+        try:
+            assert action('restore')['result']['status']=='restored'
+            assert action('apply')['status']=='verified'
+            assert action('verify')['result']['verified'] is True
+        finally:
+            hidden.rename(bundle)
+    else:
+        assert not (runtime/'cache/model-bundles').exists()
         assert action('restore')['result']['status']=='restored'
         assert action('apply')['status']=='verified'
         assert action('verify')['result']['verified'] is True
-    finally:
-        hidden.rename(bundle)
     steps.extend(['retained-package-without-original-cache','restore-and-reinstall-from-true-originals','installed-model-files-verify'])
     assert old_evidence == {str(path):fingerprint(path) for path in old_paths}
     assert inactive_before == {name:fingerprint(inactive/name) for name in inactive_paths}

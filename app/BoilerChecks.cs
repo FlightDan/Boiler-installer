@@ -67,6 +67,19 @@ internal static class BoilerChecks
                 && !Directory.EnumerateFiles(refusedOutput, "*", SearchOption.AllDirectories).Any(file => file.Contains(".partial-", StringComparison.Ordinal)),
                 "component-payload-mismatch-publishes-no-partial-or-verified-bytes");
         }
+        {
+            var payload = Path.Combine(directory, "guest-model-metadata");
+            Backend.CopyIntegrationPayload(null, payload);
+            Backend.CopyGuestModelMetadata(payload);
+            foreach (var relative in new[] {
+                "adaptations/brands/onexplayer/x2-mini/bridge/source-lock.json",
+                "adaptations/common/scripts/licenses/upstream-fixes-MIT.txt" })
+            {
+                Require(File.ReadAllBytes(Path.Combine(payload, relative)).SequenceEqual(
+                    File.ReadAllBytes(Path.Combine(payload, "integration", "maintenance-runtime", relative))),
+                    "guest-model-metadata-matches-reviewed-runtime-" + Path.GetFileName(relative));
+            }
+        }
         using (var advisory = JsonDocument.Parse("""{"hardware_matching":{"mode":"advisory-exact-dmi-v1","pairs":[{"manufacturer":"ONE-NETBOOK","model":"ONEXPLAYER 3"}]}}"""))
         {
             Require(BoilerHardware.Matches(advisory.RootElement, new(" one-netbook ", "onexplayer 3")), "hardware-advice-exact-pair-case-insensitive");

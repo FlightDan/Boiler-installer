@@ -85,12 +85,17 @@ internal static class ComponentOutcome
         if (results.Length != expected.Count * 2) throw new IOException("Unexpected component result slot.");
         if (options.KdeLanguage != "system")
         {
-            var languages = results.Where(row => row.GetProperty("id").GetString() == "core:system-presets")
+            var presets = results.Where(row => row.GetProperty("id").GetString() == "core:system-presets").ToArray();
+            var languages = presets
                 .Select(row => row.TryGetProperty("language", out var language) ? language.GetString() : null)
                 .Distinct().ToArray();
             if (languages.Length != 1 || (languages[0] != options.KdeLanguage &&
                 !(options.AutomaticSystemLanguage && languages[0] == "en_US")))
                 throw new IOException("系统语言结果与所选设置不一致。 / Applied system language differs from the selection.");
+            var steamSeeds = presets.Select(row => row.TryGetProperty("steam_language_seed", out var seed)
+                ? seed.ValueKind == JsonValueKind.String ? seed.GetString() : "" : null).Distinct().ToArray();
+            if (steamSeeds is not [null or "prepared" or "unsupported"])
+                throw new IOException("两个系统槽的 Steam 首次启动语言结果不一致。 / Steam first-launch language results differ between slots.");
         }
     }
 

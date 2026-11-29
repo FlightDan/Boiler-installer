@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "cpufreq:amd",
+  "name": {
+    "en": "AMD CPU frequency",
+    "zh": "AMD CPU 调频"
+  },
+  "category": "cpu",
+  "description": {
+    "en": "Existing installer option; availability and execution are determined by the installer.",
+    "zh": "现有安装器选项；可用性和执行由安装器决定。"
+  },
+  "applicability": {
+    "note": "Installer evaluates applicability."
+  },
+  "references": [],
+  "installation": {
+    "kind": "installer-option",
+    "group": "repairs",
+    "default": false,
+    "dependencies": [
+      "core:maintenance"
+    ]
+  },
+  "tests": []
+}

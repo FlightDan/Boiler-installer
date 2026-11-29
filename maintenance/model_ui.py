@@ -202,6 +202,9 @@ class Backend:
             command.insert(0, PKEXEC)
         return self._run(command)
 
+    def homebrew(self):
+        return self._run([PKEXEC, MAINTENANCE, '--root', '/', 'repair-homebrew'])
+
     def ssd(self, *args):
         return self._run([PKEXEC, MAINTENANCE, '--root', '/', 'ssd-boot', *args])
 
@@ -241,6 +244,16 @@ class ModelUI:
     def tr(self, zh, en):
         return translate(self.lang, zh, en)
 
+    def homebrew_action(self):
+        if not self.dialog.confirm(self.tr(
+                '仅修复 SteamOS 3.10 中 /home/deck/homebrew 的所有权；不会修改文件夹内容或权限。',
+                'Repair only the ownership of /home/deck/homebrew on SteamOS 3.10. Contents and permissions are unchanged.')):
+            return
+        result = self.backend.homebrew()
+        self.dialog.message(self.tr('文件夹所有权已修复。', 'Folder ownership repaired.')
+                            if result.get('status') == 'repaired' else
+                            self.tr('文件夹所有权已经正常。', 'Folder ownership is already correct.'))
+
     def compatibility_notice(self):
         return self.tr('所选机型包可能与目标设备不兼容；由您决定是否继续维护。',
                        'This device package may be incompatible with the target device. You can choose whether to continue maintenance.')
@@ -277,6 +290,7 @@ class ModelUI:
                 rows = [(key, self.label(model['name'])) for key, model in models.items()]
                 rows.append(('installed-models', self.tr('本机已安装机型', 'Installed models on this system')))
                 rows.append(('ssd', self.tr('可选 SSD 修复', 'Optional SSD repair')))
+                rows.append(('homebrew', self.tr('修复 Homebrew 文件夹所有权', 'Repair Homebrew folder ownership')))
                 rows.append(('feedback', self.tr('手动反馈', 'Send feedback')))
                 rows.append(('language', self.tr('界面语言', 'Interface language')))
                 identity = self.dialog.menu(text, rows)
@@ -290,6 +304,9 @@ class ModelUI:
                     continue
                 if identity == 'ssd':
                     self.ssd_actions()
+                    continue
+                if identity == 'homebrew':
+                    self.homebrew_action()
                     continue
                 if identity == 'installed-models':
                     inventory = self.backend.project('inventory')
@@ -1106,6 +1123,7 @@ class GtkMaintenance:
             else:
                 self.release_options()
             self.line(self.body, self.tr('本机维护', 'Installed components'), 'section-title')
+            self.button(self.tr('修复 Homebrew 文件夹所有权', 'Repair Homebrew folder ownership'), self.homebrew_confirm)
             self.button(self.tr('已安装机型组件', 'Installed model components'),
                         lambda: self.operation(lambda: self.backend.project('inventory'), self.installed_models))
             self.button(self.tr('已安装机型与 SSD 维护', 'Installed model and SSD maintenance'), self.legacy)
@@ -1121,6 +1139,22 @@ class GtkMaintenance:
         else:
             status = self.tr('开启', 'On') if self.offline else self.tr('关闭', 'Off')
             self.text(self.tr('离线模式：', 'Offline mode: ') + status)
+        self.refresh()
+
+    def homebrew_confirm(self):
+        self.clear(self.tr('修复 Homebrew 文件夹所有权', 'Repair Homebrew folder ownership'))
+        self.text(self.tr('仅修复 SteamOS 3.10 中 /home/deck/homebrew 的所有权；不会修改文件夹内容或权限。',
+                          'Repair only the ownership of /home/deck/homebrew on SteamOS 3.10. Contents and permissions are unchanged.'))
+        self.button(self.tr('确认修复', 'Confirm repair'),
+                    lambda: self.operation(self.backend.homebrew, self.homebrew_result))
+        self.button(self.tr('取消', 'Cancel'), lambda: self.show_page('repairs'))
+        self.refresh()
+
+    def homebrew_result(self, result):
+        self.clear(self.tr('修复 Homebrew 文件夹所有权', 'Repair Homebrew folder ownership'))
+        self.text(self.tr('文件夹所有权已修复。', 'Folder ownership repaired.') if result.get('status') == 'repaired'
+                  else self.tr('文件夹所有权已经正常。', 'Folder ownership is already correct.'))
+        self.button(self.tr('返回', 'Back'), lambda: self.show_page('repairs'))
         self.refresh()
 
     def project_details(self):

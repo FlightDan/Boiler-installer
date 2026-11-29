@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 
@@ -65,8 +66,8 @@ public partial class MainWindow
             }
             else if (installMode == "imported") BoilerImage.ValidateSelection(ImagePath.Text);
             else RecoveryImage.ValidateSelection(ImagePath.Text);
-            if (installMode == "imported" && physicalInstallation) MediaSpace.RequireAvailable(Directory.Exists(InstallationController.Work) ? InstallationController.Work : Path.GetPathRoot(InstallationController.Work)!,
-                BoilerImage.WorkspaceBudget(ImagePath.Text, physicalInstallation));
+            if (installMode == "imported" && physicalInstallation)
+                MediaSpace.RequireAvailable(Directory.Exists(InstallationController.Work) ? InstallationController.Work : Path.GetPathRoot(InstallationController.Work)!, CurrentWorkspaceRequirement());
             if (includeOfficial && installMode != "imported" && UsePrepared.IsChecked != true && Upgrade310.IsChecked == true
                 && OfficialSourceIssue(requireInspection) is string officialIssue) return officialIssue;
             if (requireInspection && !CurrentSourceReviewed) return PartitionInventory.L("请返回系统来源页，确认镜像后点击下一步。", "Return to System source, confirm the image, and continue.");
@@ -133,28 +134,19 @@ public partial class MainWindow
         var complete = new[] { targetIssue == null, sourceIssue == null, contentIssue == null, reviewed, true, finished, finished };
         if (finished) Array.Fill(complete, true);
         ModeBannerCard.Visibility = step == 6 && finished ? Visibility.Collapsed : Visibility.Visible;
-        NavReview.Text = PartitionInventory.L("04   确认方案", "04   Review");
-        NavBoot.Text = PartitionInventory.L("05   启动器安装", "05   Boot manager");
-        NavProgress.Text = PartitionInventory.L("06   安装进度", "06   Progress");
-        NavResult.Text = PartitionInventory.L("07   安装结果", "07   Result");
         var labels = new[] { NavTarget, NavSource, NavContent, NavReview, NavBoot, NavProgress, NavResult };
         var tabs = new[] { TargetTab, SourceTab, ContentTab, ReviewTab, BootTab, ProgressTab, ResultTab };
         for (var i = 0; i < labels.Length; i++)
         {
             var incomplete = !complete[i] && (departedSteps[i] || checkedAllSteps);
             var configured = complete[i] && (finished || i <= 1 || i == 2 && contentSeen || i == 3 && reviewed || i == 4 && (departedSteps[i] || session != null) || i is 5 or 6);
-            labels[i].Foreground = new SolidColorBrush(i == step ? Colors.White : incomplete ? Color.FromRgb(255, 139, 139) : configured ? Color.FromRgb(134, 239, 172) : Color.FromRgb(148, 169, 195));
-            tabs[i].Background = i == step ? new SolidColorBrush(Color.FromRgb(41, 104, 217)) : Brushes.Transparent;
-            labels[i].FontWeight = i == step ? FontWeights.Bold : FontWeights.Normal;
-            labels[i].ToolTip = incomplete ? (i == 0 ? targetIssue : i == 1 ? sourceIssue : i == 2 ? contentIssue : null)
+            var status = incomplete ? (i == 0 ? targetIssue : i == 1 ? sourceIssue : i == 2 ? contentIssue : null)
                 ?? PartitionInventory.L("未完成，可点击返回配置。", "Incomplete. Select to finish setup.") : configured ? PartitionInventory.L("已完成配置。", "Setup complete.") : null;
+            SetStepAppearance(tabs[i], labels[i], i == step, incomplete, configured, status);
         }
         var supportComplete = supportIssue == null;
         var supportIncomplete = !supportComplete && (departedSteps[AdaptationStep] || checkedAllSteps);
-        NavAdaptation.Foreground = new SolidColorBrush(step == AdaptationStep ? Colors.White : supportIncomplete ? Color.FromRgb(255, 139, 139) : supportComplete ? Color.FromRgb(134, 239, 172) : Color.FromRgb(148, 169, 195));
-        NavAdaptation.FontWeight = step == AdaptationStep ? FontWeights.Bold : FontWeights.Normal;
-        NavAdaptation.ToolTip = supportIssue;
-        AdaptationTab.Background = step == AdaptationStep ? new SolidColorBrush(Color.FromRgb(41, 104, 217)) : Brushes.Transparent;
+        SetStepAppearance(AdaptationTab, NavAdaptation, step == AdaptationStep, supportIncomplete, supportComplete, supportIssue);
 
         var missing = new List<string>();
         if (targetIssue != null) missing.Add(PartitionInventory.L("安装位置：", "Location: ") + targetIssue);
@@ -207,5 +199,19 @@ public partial class MainWindow
         ExportLogButton.IsEnabled = !exportingLog && (session != null || LogText.Text.Length > 0);
         RefreshBoilerNavigation();
         QueueCustomBuildRefresh();
+    }
+
+    private void SetStepAppearance(Button tab, TextBlock label, bool current, bool incomplete, bool configured, string? status)
+    {
+        tab.Background = current ? (Brush)FindResource("SidebarSelection") : Brushes.Transparent;
+        tab.BorderBrush = current ? (Brush)FindResource("SidebarAccent") : Brushes.Transparent;
+        label.Foreground = current ? Brushes.White
+            : incomplete ? new SolidColorBrush(Color.FromRgb(255, 139, 139))
+            : configured ? new SolidColorBrush(Color.FromRgb(134, 239, 172))
+            : (Brush)FindResource("SidebarText");
+        label.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
+        label.ToolTip = status;
+        AutomationProperties.SetItemStatus(tab,
+            current ? PartitionInventory.L("当前步骤", "Current step") : status ?? string.Empty);
     }
 }

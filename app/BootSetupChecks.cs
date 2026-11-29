@@ -165,10 +165,15 @@ internal static class BootSetupChecks
         var esp = new PreparedPartition(17, "esp", new Guid("c12a7328-f81f-11d2-ba4b-00a0c93ec93b"), Guid.NewGuid(), 1048576, 64 * 1048576, 0);
         // Existing Windows boot entry plus another entry; 6000 is occupied but not ordered.
         byte[] original = [1, 0, 7, 0];
-        foreach (var mode in new[] { "append", "default", "reject-order", "write-then-fail", "concurrent-order", "malformed" })
+        foreach (var mode in new[] { "append", "default", "reject-order", "write-then-fail", "drop-entry-on-order", "mutate-entry-on-order", "volatile-entry", "corrupt-entry", "volatile-order", "concurrent-order", "malformed" })
         {
             var run = Path.Combine(directory, mode); Directory.CreateDirectory(run);
-            var store = new Dictionary<string, (byte[] Data, uint Attributes)> { ["BootOrder"] = (mode == "malformed" ? [1] : original.ToArray(), 7), ["Boot0001"] = ([42], 7), ["Boot6000"] = ([99], 7) };
+            var store = new Dictionary<string, (byte[] Data, uint Attributes)>
+            {
+                ["BootOrder"] = (mode == "malformed" ? [1] : original.ToArray(), mode == "volatile-order" ? 6u : 7u),
+                ["Boot0001"] = ([42], 7),
+                ["Boot6000"] = ([99], 7)
+            };
             (byte[] Data, uint Attributes)? Read(string name) => store.TryGetValue(name, out var value) ? (value.Data.ToArray(), value.Attributes) : null;
             var firstOrderWrite = true;
             void Write(string name, byte[] data, uint attributes)
@@ -179,9 +184,13 @@ internal static class BootSetupChecks
                     firstOrderWrite = false;
                     if (mode == "reject-order") throw new IOException("Injected firmware rejection.");
                     store[name] = (data.ToArray(), attributes);
+                    if (mode == "drop-entry-on-order") store.Remove("Boot6001");
+                    if (mode == "mutate-entry-on-order") store["Boot6001"] = ([1, 2, 3], 7);
                     if (mode == "write-then-fail") throw new IOException("Injected failure after write.");
                 }
                 else if (data.Length == 0) store.Remove(name);
+                else if (name == "Boot6001" && mode == "volatile-entry") store[name] = (data.ToArray(), 6);
+                else if (name == "Boot6001" && mode == "corrupt-entry") store[name] = (data[..^4], attributes);
                 else store[name] = (data.ToArray(), attributes);
                 if (mode == "concurrent-order" && name == "Boot6001") store["BootOrder"] = ([9, 0], 7);
             }
@@ -200,12 +209,73 @@ internal static class BootSetupChecks
             {
                 refuse(Register, mode + "-fails-registration");
                 require(!File.Exists(Path.Combine(run, "firmware-result.json")), mode + "-never-reports-success");
-                if (mode is "reject-order" or "write-then-fail") require(store["BootOrder"].Data.SequenceEqual(original) && !store.ContainsKey("Boot6001"), mode + "-restores-order-and-removes-owned-entry");
+                if (mode is "reject-order" or "write-then-fail" or "drop-entry-on-order" or "mutate-entry-on-order" or "volatile-entry" or "corrupt-entry")
+                    require(store["BootOrder"].Data.SequenceEqual(original) && !store.ContainsKey("Boot6001"), mode + "-restores-order-and-removes-owned-entry");
                 if (mode == "concurrent-order") require(store["BootOrder"].Data.SequenceEqual(new byte[] { 9, 0 }), "concurrent-firmware-change-is-not-overwritten");
-                if (mode == "malformed") require(!File.Exists(Path.Combine(run, "firmware-before.json")), "malformed-order-fails-before-backup-or-write");
+                if (mode is "malformed" or "volatile-order") require(!File.Exists(Path.Combine(run, "firmware-before.json")), mode + "-fails-before-backup-or-write");
             }
             require(store["Boot0001"].Data.SequenceEqual(new byte[] {42}) && store["Boot6000"].Data.SequenceEqual(new byte[] {99}), mode + "-existing-boot-entries-preserved");
         }
+        CheckRestartVerification(directory, esp, original, require, refuse);
+    }
+
+    private static void CheckRestartVerification(string directory, PreparedPartition esp, byte[] original,
+        Action<bool, string> require, Action<Action, string> refuse)
+    {
+        var run = Path.Combine(directory, "restart-verify"); Directory.CreateDirectory(run);
+        var store = new Dictionary<string, (byte[] Data, uint Attributes)> { ["BootOrder"] = (original.ToArray(), 7), ["Boot0001"] = ([42], 7), ["Boot6000"] = ([99], 7) };
+        var writes = 0;
+        var corruptRebind = false;
+        (byte[] Data, uint Attributes)? Read(string name) => store.TryGetValue(name, out var value) ? (value.Data.ToArray(), value.Attributes) : null;
+        void Write(string name, byte[] data, uint attributes)
+        {
+            writes++;
+            if (data.Length == 0) store.Remove(name);
+            else if (corruptRebind && name == "Boot6001") { corruptRebind = false; store[name] = (data[..^2], attributes); }
+            else store[name] = (data.ToArray(), attributes);
+        }
+        FirmwareBoot.RegisterCore(esp, run, true, Read, Write);
+        writes = 0;
+        var unchanged = FirmwareBoot.VerifyOrRebindEntryCore(run, true, esp, Read, Write, (_, _, _) => false);
+        require(unchanged is { Proceed: true, Rebound: false, OldSlot: 17, NewSlot: 17 } && writes == 0, "restart-verify-intact-entry-needs-no-write");
+
+        var shiftedEsp = esp with { Number = 5 };
+        var cancelled = FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, from, to) => { require(from == 17 && to == 5, "restart-verify-reports-exact-gpt-slot-shift"); return false; });
+        require(cancelled is { Proceed: false, Rebound: false } && writes == 0 && FirmwareBoot.LoadOptionPartitionNumber(store["Boot6001"].Data) == 17, "restart-verify-cancel-leaves-firmware-untouched");
+
+        corruptRebind = true;
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true), "restart-rebind-readback-failure-rejected");
+        require(FirmwareBoot.LoadOptionPartitionNumber(store["Boot6001"].Data) == 17
+            && Directory.GetFiles(run, "firmware-before.rebind-*.json").Length == 0, "restart-rebind-failure-rolls-back-entry-and-keeps-receipt");
+
+        writes = 0;
+        var rebound = FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true);
+        require(rebound is { Proceed: true, Rebound: true, Name: "Boot6001", OldSlot: 17, NewSlot: 5 } && writes == 1
+            && FirmwareBoot.LoadOptionPartitionNumber(store["Boot6001"].Data) == 5 && store["Boot6001"].Attributes == 7
+            && Directory.GetFiles(run, "firmware-before.rebind-*.json").Length == 1, "restart-rebind-updates-slot-and-archives-prior-receipt");
+        var desktopScript = SteamOSDesktop.Build(InstallationTargetKind.InternalShared, run);
+        require(desktopScript.Contains(Convert.ToBase64String(FirmwareBoot.LoadOption(shiftedEsp)), StringComparison.Ordinal), "restart-rebind-refreshes-desktop-script-payload");
+
+        writes = 0;
+        var idempotent = FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => false);
+        require(idempotent is { Proceed: true, Rebound: false } && writes == 0, "restart-rebind-second-check-is-idempotent");
+
+        var savedOrder = store["BootOrder"];
+        store["BootOrder"] = (original.ToArray(), 7);
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true), "restart-verify-refuses-missing-from-boot-order");
+        store["BootOrder"] = ([1, 0, 1, 0x60], 7);
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true), "restart-verify-refuses-lost-default-priority");
+        store["BootOrder"] = savedOrder;
+
+        var savedEntry = store["Boot6001"];
+        store.Remove("Boot6001");
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true), "restart-verify-refuses-missing-entry");
+        store["Boot6001"] = (savedEntry.Data, 6);
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true), "restart-verify-refuses-volatile-entry");
+        var tampered = savedEntry.Data.ToArray(); tampered[^5] ^= 0xff;
+        store["Boot6001"] = (tampered, 7);
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, shiftedEsp, Read, Write, (_, _, _) => true), "restart-verify-refuses-tampered-entry");
+        refuse(() => FirmwareBoot.VerifyOrRebindEntryCore(run, true, esp, Read, Write, (_, _, _) => true), "restart-verify-refuses-tampered-entry-when-slot-also-shifted");
     }
     private static void Capture(FrameworkElement root, string path)
     {

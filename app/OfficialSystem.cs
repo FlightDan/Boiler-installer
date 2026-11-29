@@ -9,7 +9,14 @@ using System.Text.Json;
 namespace OxpInstaller;
 
 public sealed record OfficialPreparationProgress(string Step, string Message, double Fraction);
-public sealed record OfficialSourceBinding(string Path, string Sha256, long Length, long LastWriteUtcTicks);
+public sealed record ReviewedSourceBinding(string Path, string Sha256, long Length, long LastWriteUtcTicks, string? SnapshotPath = null, long? SnapshotLastWriteUtcTicks = null)
+{
+    internal bool HasValidSnapshot() => OfficialSystem.IsValidStagedSnapshot(SnapshotPath, Length, SnapshotLastWriteUtcTicks);
+}
+public sealed record OfficialSourceBinding(string Path, string Sha256, long Length, long LastWriteUtcTicks, string? SnapshotPath = null, long? SnapshotLastWriteUtcTicks = null)
+{
+    internal bool HasValidSnapshot() => OfficialSystem.IsValidStagedSnapshot(SnapshotPath, Length, SnapshotLastWriteUtcTicks);
+}
 
 public static class OfficialSystem
 {
@@ -63,15 +70,87 @@ public static class OfficialSystem
         var file = new FileInfo(path);
         return file.FullName + "|" + file.Length + "|" + file.LastWriteTimeUtc.Ticks;
     }
+    internal static bool IsValidStagedSnapshot(string? snapshotPath, long expectedLength, long? expectedWriteTicks)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotPath) || expectedLength <= 0 || expectedWriteTicks is not long ticks) return false;
+        try
+        {
+            MediaSource.Ordinary(snapshotPath, InstallationController.Work);
+            var info = new FileInfo(snapshotPath);
+            return info.Exists && info.Length == expectedLength && info.LastWriteTimeUtc.Ticks == ticks;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+    internal static void CleanupStagedSnapshot(string? snapshotPath, string? workspace = null)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotPath)) return;
+        try
+        {
+            workspace ??= InstallationController.Work;
+            MediaSource.Ordinary(snapshotPath, workspace, false);
+            var full = Path.GetFullPath(snapshotPath);
+            var parent = Path.GetDirectoryName(full);
+            if (parent == null || !Path.GetFileName(parent).StartsWith(".source-stage-", StringComparison.Ordinal)) return;
+            MediaSource.Ordinary(parent, workspace, false);
+            if (File.Exists(full)) File.Delete(full);
+            if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any()) Directory.Delete(parent, false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
+    internal static void CleanupEmptyStageDirectory(string stageDirectory)
+    {
+        try
+        {
+            var full = Path.GetFullPath(stageDirectory);
+            if (!Path.GetFileName(full).StartsWith(".source-stage-", StringComparison.Ordinal)) return;
+            MediaSource.Ordinary(full, InstallationController.Work, false);
+            if (Directory.Exists(full) && !Directory.EnumerateFileSystemEntries(full).Any()) Directory.Delete(full, false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
     internal static void ValidateBinding(OfficialSourceBinding binding)
     {
         if (!Regex.IsMatch(binding.Sha256 ?? "", "^[0-9a-f]{64}$") || binding.Length <= 0)
             throw new IOException("Invalid reviewed SteamOS 3.10 source identity.");
+        if (binding.SnapshotPath != null)
+        {
+            if (!binding.HasValidSnapshot())
+                throw new IOException(PartitionInventory.L("3.10 镜像已改变，请重新检查并确认。", "The 3.10 image changed. Inspect and confirm it again."));
+            if (!binding.Path.EndsWith(".raucb", StringComparison.OrdinalIgnoreCase)) ValidateRoot(binding.SnapshotPath);
+            return;
+        }
         _ = SourceKey(binding.Path);
         var file = new FileInfo(binding.Path);
         if (file.Length != binding.Length || file.LastWriteTimeUtc.Ticks != binding.LastWriteUtcTicks)
             throw new IOException(PartitionInventory.L("3.10 镜像已改变，请重新检查并确认。", "The 3.10 image changed. Inspect and confirm it again."));
         if (!binding.Path.EndsWith(".raucb", StringComparison.OrdinalIgnoreCase)) ValidateRoot(binding.Path);
+    }
+    internal static async Task<OfficialSourceBinding> StageReviewedSourceAsync(string? input, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var path = InputDiscovery.SafePath(input ?? RequirePreparedSource());
+        var key = SourceKey(path);
+        var before = new FileInfo(path);
+        if (!before.Exists || before.Length <= 0) throw new IOException("The selected 3.10 source is unavailable.");
+        Directory.CreateDirectory(InstallationController.Work);
+        var stageDir = Path.Combine(InstallationController.Work, ".source-stage-" + Guid.NewGuid().ToString("N"));
+        MediaSource.Ordinary(stageDir, InstallationController.Work, false);
+        Directory.CreateDirectory(stageDir);
+        string? stagedPath = null;
+        try
+        {
+            var staged = await SnapshotSourceCoreAsync(before.FullName, before.Length, before.LastWriteTimeUtc.Ticks, null, stageDir, token);
+            stagedPath = staged.Path;
+            if (key != SourceKey(path)) throw new IOException("The upgrade source changed during verification.");
+            var snapInfo = new FileInfo(staged.Path);
+            return new(before.FullName, staged.Sha256, before.Length, before.LastWriteTimeUtc.Ticks, snapInfo.FullName, snapInfo.LastWriteTimeUtc.Ticks);
+        }
+        catch
+        {
+            if (stagedPath != null) CleanupStagedSnapshot(stagedPath);
+            else CleanupEmptyStageDirectory(stageDir);
+            throw;
+        }
     }
     internal static void ValidateRoot(string path)
     {
@@ -103,15 +182,18 @@ public static class OfficialSystem
         var file = new FileInfo(path);
         return new(file.FullName, hash, source.Length, file.LastWriteTimeUtc.Ticks);
     }
-    internal static async Task<string> SnapshotBoundSourceAsync(OfficialSourceBinding binding, string directory, CancellationToken token)
+    private static async Task<(string Path, string Sha256)> SnapshotSourceCoreAsync(string sourcePath, long expectedLength, long expectedWriteTicks,
+        string? expectedSha256, string directory, CancellationToken token)
     {
-        ValidateBinding(binding);
+        token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(directory);
-        var output = Path.Combine(directory, "official-source-" + Guid.NewGuid().ToString("N") + (binding.Path.EndsWith(".raucb", StringComparison.OrdinalIgnoreCase) ? ".raucb" : ".img"));
+        var output = Path.Combine(directory, "official-source-" + Guid.NewGuid().ToString("N") + (sourcePath.EndsWith(".raucb", StringComparison.OrdinalIgnoreCase) ? ".raucb" : ".img"));
         MediaSource.Ordinary(output, InstallationController.Work, false);
-        using var source = new FileStream(binding.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, true);
-        if (source.Length != binding.Length) throw new IOException("SteamOS 3.10 source changed after review.");
+        using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, true);
+        if (!sourcePath.EndsWith(".raucb", StringComparison.OrdinalIgnoreCase)) ValidateRoot(source);
+        if (source.Length != expectedLength) throw new IOException("SteamOS 3.10 source changed after review.");
         MediaSpace.RequireAvailable(directory, checked((ulong)source.Length + PartitionInventory.GiB));
+        string computed;
         try
         {
             using var target = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, true);
@@ -120,11 +202,45 @@ public static class OfficialSystem
             while ((count = await source.ReadAsync(buffer, token)) != 0)
             { hash.AppendData(buffer, 0, count); await target.WriteAsync(buffer.AsMemory(0, count), token); }
             await target.FlushAsync(token); target.Flush(true);
-            if (target.Length != binding.Length || Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant() != binding.Sha256)
+            computed = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            var stamp = new FileInfo(sourcePath);
+            if (target.Length != expectedLength || source.Length != expectedLength || !stamp.Exists
+                || stamp.Length != expectedLength || stamp.LastWriteTimeUtc.Ticks != expectedWriteTicks
+                || (expectedSha256 != null && computed != expectedSha256))
                 throw new IOException(PartitionInventory.L("3.10 镜像内容与确认时不一致，请重新检查。", "The 3.10 image differs from the reviewed file. Inspect it again."));
         }
         catch { File.Delete(output); throw; }
-        return output;
+        return (output, computed);
+    }
+    internal static async Task<SourceSnapshot> SnapshotBoundSourceWithDigestAsync(OfficialSourceBinding binding, string directory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ValidateBinding(binding);
+        Directory.CreateDirectory(directory);
+        if (binding.SnapshotPath != null)
+        {
+            var fullSnap = Path.GetFullPath(binding.SnapshotPath);
+            var fullDir = Path.GetFullPath(directory);
+            if (string.Equals(Path.GetDirectoryName(fullSnap), fullDir, StringComparison.OrdinalIgnoreCase))
+                return await SourceSnapshot.VerifyAsync(fullSnap, binding.Length, binding.Sha256, token);
+            var destination = Path.Combine(fullDir, Path.GetFileName(fullSnap));
+            MediaSource.Ordinary(destination, InstallationController.Work, false);
+            if (string.Equals(Path.GetPathRoot(fullSnap), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
+            {
+                return await SourceSnapshot.MoveVerifiedAsync(fullSnap, destination, binding.Length, binding.Sha256, token);
+            }
+            var copied = await SnapshotSourceCoreAsync(fullSnap, binding.Length, binding.SnapshotLastWriteUtcTicks!.Value, binding.Sha256, fullDir, token);
+            var verified = await SourceSnapshot.VerifyOwnedAsync(copied.Path, binding.Length, binding.Sha256, token);
+            CleanupStagedSnapshot(fullSnap);
+            return verified;
+        }
+        var result = await SnapshotSourceCoreAsync(binding.Path, binding.Length, binding.LastWriteUtcTicks, binding.Sha256, directory, token);
+        return await SourceSnapshot.VerifyOwnedAsync(result.Path, binding.Length, binding.Sha256, token);
+    }
+    internal static async Task<string> SnapshotBoundSourceAsync(OfficialSourceBinding binding, string directory, CancellationToken token)
+    {
+        using var snapshot = await SnapshotBoundSourceWithDigestAsync(binding, directory, token);
+        return snapshot.Path;
     }
     internal static async Task<string> StageBundleAsync(Action<string> log, CancellationToken token,
         Action<OfficialPreparationProgress>? report = null, string? localBundle = null, bool fresh = false)
@@ -319,9 +435,18 @@ public static class OfficialSystem
         Action<OfficialPreparationProgress>? report = null, OfficialSourceBinding? officialSource = null)
     {
         RecoveryImage.ValidateRaw(recovery);
-        var source = officialSource == null ? RequirePreparedSource() : await SnapshotBoundSourceAsync(officialSource, directory, token);
-        if (officialSource != null)
-            await File.WriteAllTextAsync(Path.Combine(directory, "official-source.json"), JsonSerializer.Serialize(new { reviewed = officialSource, snapshot = source }), token);
+        string source;
+        using var bound = officialSource == null ? null : await SnapshotBoundSourceWithDigestAsync(officialSource, directory, token);
+        if (officialSource == null)
+        {
+            source = RequirePreparedSource();
+        }
+        else
+        {
+            source = bound!.Path;
+            await File.WriteAllTextAsync(Path.Combine(directory, "official-source.json"),
+                JsonSerializer.Serialize(new { reviewed = officialSource with { Sha256 = bound.Sha256 }, snapshot = source, sha256 = bound.Sha256 }), token);
+        }
         var root = source.EndsWith(".raucb", StringComparison.OrdinalIgnoreCase)
             ? await DownloadAsync(log, token, report, source, preparationDirectory: officialSource == null ? null : Path.Combine(directory, "official-preparation")) : source;
         report?.Invoke(new("01.02.04", PartitionInventory.L("已使用本地 3.10 缓存，正在转换恢复镜像…", "Using the local 3.10 cache; converting the recovery image…"), .8));

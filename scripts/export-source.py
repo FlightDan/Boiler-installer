@@ -47,6 +47,7 @@ def verify_adaptation_snapshots(root, files):
                 or new!='common/sensors/bosch/bmi260/gyro/sources/'+old.rsplit('/',1)[1]):
             raise ValueError('Invalid BMI source relocation member')
         mapping[old]=row
+    verified_adaptations = {}
     for name in ('source-lock.json', 'current-source-lock.json', 'upstream-source-lock.json'):
         lock = root/'adaptations'/name
         if not lock.exists():
@@ -58,8 +59,12 @@ def verify_adaptation_snapshots(root, files):
             relative = 'adaptations/'+(relocation['new_path'] if relocation else entry['path'])
             if relative not in files:
                 raise ValueError('Adaptation source inventory is outside the reviewed source whitelist: '+relative)
-            data = confined(root, relative).read_bytes()
-            if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
+            cached = verified_adaptations.get(relative)
+            if cached is None:
+                data = confined(root, relative).read_bytes()
+                cached = (len(data), hashlib.sha256(data).hexdigest())
+                verified_adaptations[relative] = cached
+            if cached[0] != entry['size'] or cached[1] != entry['sha256']:
                 raise ValueError('Adaptation source differs from reviewed inventory: '+relative)
     verify_model_catalog(root, files)
 
@@ -97,10 +102,10 @@ def verify_model_catalog(root, files):
                 required.add('adaptations/scripts/build-keyboard-runtime.py')
     parser = catalog.json_document((adaptations/'toon-parser-lock.json').read_bytes())
     required.update('adaptations/vendor/'+row['path'] for row in parser['files'])
-    from protocol.model_catalog import read_lock, snapshot_records
-    snapshot_records(root)
+    from protocol.model_catalog import verify_catalog_files
+    lock = verify_catalog_files(root)
     required.add('components/model-catalog/lock.json')
-    required.update('adaptations/'+row['path'] for row in read_lock(root)['files'])
+    required.update('adaptations/'+row['path'] for row in lock['files'])
     if not required.issubset(files):
         raise ValueError('TOON source, generated view or parser omitted from whitelist: '+str(sorted(required-set(files))))
 
@@ -116,10 +121,14 @@ def export(destination):
         source = confined(ROOT, name)
         target = confined(destination, name)
         target.parent.mkdir(parents=True, exist_ok=True)
+        hashed = hashlib.sha256()
+        written = 0
         with source.open('rb') as incoming, target.open('xb') as outgoing:
-            shutil.copyfileobj(incoming, outgoing)
-        inventory.append(dict(path=name, size=target.stat().st_size,
-                              sha256=hashlib.sha256(target.read_bytes()).hexdigest()))
+            while block := incoming.read(1024 * 1024):
+                written += len(block)
+                hashed.update(block)
+                outgoing.write(block)
+        inventory.append(dict(path=name, size=written, sha256=hashed.hexdigest()))
     return dict(directory=str(destination), files=inventory, history='none')
 
 

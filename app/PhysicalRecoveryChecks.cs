@@ -106,5 +106,26 @@ internal static class PhysicalRecoveryChecks
         if (archives.Length != 1 || !File.ReadAllBytes(archives[0]).SequenceEqual(originalReceipt))
             throw new IOException("Previous firmware receipt evidence was lost during retry.");
         events.Add("firmware-retry-preserves-original-receipt-exact-bytes");
+
+        var dropRun = Path.Combine(directory, "firmware-drop-on-order-retry"); Directory.CreateDirectory(dropRun);
+        var dropStore = new Dictionary<string, (byte[] Data, uint Attributes)> { ["BootOrder"] = (new byte[] { 1, 0 }, 7), ["Boot0001"] = (new byte[] { 42 }, 7) };
+        (byte[] Data, uint Attributes)? DropRead(string name) => dropStore.TryGetValue(name, out var value) ? (value.Data.ToArray(), value.Attributes) : null;
+        var dropOnOrder = true;
+        void DropWrite(string name, byte[] data, uint attributes)
+        {
+            if (data.Length == 0) dropStore.Remove(name); else dropStore[name] = (data.ToArray(), attributes);
+            if (dropOnOrder && name == "BootOrder") dropStore.Remove("Boot6000");
+        }
+        try { FirmwareBoot.RegisterCore(esp, dropRun, true, DropRead, DropWrite); throw new IOException("Expected entry-loss failure."); }
+        catch (IOException error) when (error.Message.Contains("after updating boot order", StringComparison.Ordinal)) { }
+        if (File.Exists(Path.Combine(dropRun, "firmware-result.json")) || !dropStore["BootOrder"].Data.SequenceEqual(new byte[] { 1, 0 }) || dropStore.ContainsKey("Boot6000"))
+            throw new IOException("Post-BootOrder entry loss did not fail closed and roll back.");
+        events.Add("firmware-entry-loss-on-bootorder-write-fails-closed-and-rolls-back");
+        dropOnOrder = false;
+        FirmwareBoot.RegisterCore(esp, dropRun, true, DropRead, DropWrite);
+        if (!File.Exists(Path.Combine(dropRun, "firmware-result.json")) || !dropStore.ContainsKey("Boot6000")
+            || BitConverter.ToUInt16(dropStore["BootOrder"].Data, 0) != 0x6000)
+            throw new IOException("Clean retry after post-BootOrder entry loss did not register Boot6000.");
+        events.Add("firmware-entry-loss-clean-retry-registers-boot6000");
     }
 }

@@ -33,15 +33,27 @@
   <TextBlock x:Name="SelectionHint" TextWrapping="Wrap" Margin="0,10,0,8" Foreground="#A34727"/>
   <Button x:Name="DeletePartitionButton" Click="DeletePartition" IsEnabled="False" HorizontalAlignment="Left" Margin="0,0,0,12" Foreground="#A32F23"/>
   <StackPanel x:Name="CapacityPanel" IsEnabled="False">
-   <TextBlock x:Name="CapacityLabel" FontWeight="SemiBold"/>
-   <WrapPanel Margin="0,8,0,4"><TextBox x:Name="CapacityInput" IsReadOnly="True" Width="130" TextChanged="CapacityChanged" Margin="0,0,0,8"/><TextBlock Text="GiB" VerticalAlignment="Center" Margin="8,0,16,8"/><Button x:Name="Capacity128Button" Content="128G" Tag="128" Click="UsePreset" Margin="0,0,8,8"/><Button x:Name="Capacity256Button" ToolTipService.ShowOnDisabled="True" Content="256G" Tag="256" Click="UsePreset" Margin="0,0,8,8"/><Button x:Name="AllSpaceButton" Visibility="Collapsed" Click="UseAll" Margin="0,0,0,8"/></WrapPanel>
+   <WrapPanel>
+    <StackPanel Margin="0,0,24,8">
+     <TextBlock x:Name="CapacityLabel" FontWeight="SemiBold"/>
+     <WrapPanel Margin="0,8,0,0">
+      <TextBox x:Name="CapacityInput" IsReadOnly="True" Width="130" TextChanged="CapacityChanged"/>
+      <TextBlock Text="GiB" VerticalAlignment="Center" Margin="8,0,16,0"/>
+      <Button x:Name="Capacity128Button" Content="128G" Tag="128" Click="UsePreset" Margin="0,0,8,0"/>
+      <Button x:Name="Capacity256Button" ToolTipService.ShowOnDisabled="True" Content="256G" Tag="256" Click="UsePreset" Margin="0"/>
+      <Button x:Name="AllSpaceButton" Visibility="Collapsed" Click="UseAll" Margin="8,0,0,0"/>
+     </WrapPanel>
+    </StackPanel>
+    <StackPanel Margin="0,0,0,8">
+     <TextBlock x:Name="PlacementLabel" FontWeight="SemiBold"/>
+     <WrapPanel Margin="0,8,0,0">
+      <RadioButton x:Name="AlignLeft" GroupName="InstallationPlacement" Checked="PlacementChanged" MinHeight="48" MinWidth="128" VerticalContentAlignment="Center" Margin="0,0,16,0"/>
+      <RadioButton x:Name="AlignRight" GroupName="InstallationPlacement" IsChecked="True" Checked="PlacementChanged" MinHeight="48" MinWidth="96" VerticalContentAlignment="Center"/>
+     </WrapPanel>
+    </StackPanel>
+   </WrapPanel>
    <TextBlock x:Name="CapacityHint" TextWrapping="Wrap" Foreground="#61728A" Margin="0,4,0,10"/>
-    <TextBlock x:Name="PlacementLabel" FontWeight="SemiBold"/>
-    <WrapPanel Margin="0,8,0,8">
-     <RadioButton x:Name="AlignLeft" GroupName="InstallationPlacement" Checked="PlacementChanged" MinHeight="44" MinWidth="128" VerticalContentAlignment="Center" Margin="0,0,16,8"/>
-     <RadioButton x:Name="AlignRight" GroupName="InstallationPlacement" IsChecked="True" Checked="PlacementChanged" MinHeight="44" MinWidth="96" VerticalContentAlignment="Center" Margin="0,0,0,8"/>
-    </WrapPanel>
-    <TextBlock x:Name="PlacementHint" TextWrapping="Wrap" Foreground="#61728A" Margin="0,0,0,12"/>
+   <TextBlock x:Name="PlacementHint" TextWrapping="Wrap" Foreground="#61728A" Margin="0,0,0,12"/>
    <Button x:Name="FormatRemainingButton" Click="FormatRemaining" IsEnabled="False" HorizontalAlignment="Left" Margin="0,0,0,8" ToolTipService.ShowOnDisabled="True"/>
    <TextBlock x:Name="FormatRemainingHint" TextWrapping="Wrap" Foreground="#61728A" Margin="0,0,0,12"/>
   </StackPanel>

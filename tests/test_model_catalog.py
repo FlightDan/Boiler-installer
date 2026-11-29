@@ -37,10 +37,12 @@ class ModelCatalogTests(unittest.TestCase):
         with self.assertRaises(ProtocolError): catalog_records(catalog)
 
     def test_preparer_accepts_current_two_model_guides(self):
+        from scripts.trusted_git import resolve_git_executable
+        git_exe = resolve_git_executable()
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); checkout=root/'public'; checkout.mkdir()
             def git(*args):
-                return subprocess.check_output(['git','-C',str(checkout),*args],stderr=subprocess.PIPE).decode().strip()
+                return subprocess.check_output([git_exe,'-C',str(checkout),*args],stderr=subprocess.PIPE).decode().strip()
             git('init'); git('remote','add','origin','https://github.com/'+REPOSITORY+'.git')
             for member in ('adaptations.json','brands/onexplayer/oxp3/manifest.json','brands/onexplayer/x2-mini/manifest.json'):
                 target=checkout/member; target.parent.mkdir(parents=True,exist_ok=True)
@@ -84,10 +86,12 @@ class ModelCatalogTests(unittest.TestCase):
 
     def fixture(self,root):
         shutil.copytree(ROOT/'components/model-catalog',root/'components/model-catalog')
-        # The migration's final production lock is regenerated only after the
-        # independent public source commit exists. Test the new lock shape here.
+        # Continue exercising historical projected guides and online fallback
+        # independently of the active, offline-only registry snapshot.
         path=root/'components/model-catalog/lock.json'
         lock=json.loads(path.read_bytes())
+        lock['schema_version'] = 1
+        lock['files'] = [entry for entry in lock['files'] if entry['path'] == 'adaptations.json' or entry['path'].endswith('/manifest.json')]
         for entry in lock['files']:
             target=root/'adaptations'/entry['path'];target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(ROOT/'adaptations'/entry['path'],target)
@@ -170,12 +174,13 @@ class ModelCatalogTests(unittest.TestCase):
                 lock['source']['subtree']=subtree;path.write_text(json.dumps(lock))
                 with self.assertRaises(ProtocolError):load_models(root=root,online=False)
 
-    @unittest.skipUnless(shutil.which('git'),'Git is required for the source-commit fixture')
     def test_preparer_reads_exact_public_commit_subtree_and_retains_bytes(self):
+        from scripts.trusted_git import resolve_git_executable
+        git_exe = resolve_git_executable()
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);checkout=root/'public';checkout.mkdir()
             def git(*args):
-                return subprocess.check_output(['git','-C',str(checkout),*args],stderr=subprocess.PIPE).decode().strip()
+                return subprocess.check_output([git_exe,'-C',str(checkout),*args],stderr=subprocess.PIPE).decode().strip()
             git('init');git('remote','add','origin','https://github.com/'+REPOSITORY+'.git')
             snapshot=ROOT/'adaptations'
             for member in ('adaptations.json','brands/onexplayer/oxp3/manifest.json','brands/onexplayer/x2-mini/manifest.json'):

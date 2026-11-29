@@ -23,6 +23,7 @@ _work/
 components/refind/
 
 .local/
+.test-temp/
 adaptations/inputs/
 
 # Pinned catalog guides are read from adaptations/; do not keep a duplicate snapshot tree.

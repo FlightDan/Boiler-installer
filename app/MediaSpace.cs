@@ -17,6 +17,33 @@ public static class MediaSpace
     // export using the source extent map before allocating its destination.
     public static ulong InstallationBudget(bool physical, bool prepared) =>
         MinimumWorkspace + (physical ? 0ul : 80ul * 1024 * 1024 * 1024);
+    internal static ulong RemainingBudget(ulong runBudget, ulong imageStage, ulong officialStage, bool imageStaged, bool officialStaged)
+    {
+        // The existing run budget already includes the image staging copy.
+        // Ensure both snapshots and the staging reserve fit within the total,
+        // then credit allocations already made on this workspace volume.
+        var total = Math.Max(runBudget, checked(imageStage + officialStage + 8ul * PartitionInventory.GiB));
+        return total - (imageStaged ? imageStage : 0) - (officialStaged ? officialStage : 0);
+    }
+
+    internal static ulong WorkspaceRequirement(string source, bool physical, bool prepared, bool imported,
+        ReviewedSourceBinding? reviewed, string? officialPath, OfficialSourceBinding? official)
+    {
+        var imageStaged = reviewed?.SnapshotPath != null && reviewed.HasValidSnapshot();
+        var budgetSource = imageStaged ? reviewed!.SnapshotPath! : source;
+        var run = imported ? BoilerImage.WorkspaceBudget(budgetSource, physical) : InstallationBudget(physical, prepared);
+        ulong stage = 0, upgrade = 0;
+        if (File.Exists(budgetSource))
+        {
+            using var file = new FileStream(budgetSource, FileMode.Open, FileAccess.Read, FileShare.Read);
+            stage = budgetSource.EndsWith(".img", StringComparison.OrdinalIgnoreCase)
+                ? RawImageStaging.SparseDataUpperBound(file, CancellationToken.None) ?? (ulong)file.Length : (ulong)file.Length;
+        }
+        var officialStaged = official?.SnapshotPath != null && official.HasValidSnapshot();
+        var upgradeSource = officialStaged ? official!.SnapshotPath : officialPath;
+        if (upgradeSource != null && File.Exists(upgradeSource)) upgrade = (ulong)new FileInfo(upgradeSource).Length;
+        return RemainingBudget(run, stage, upgrade, imageStaged, officialStaged);
+    }
     public static void RequireAvailable(string directory, ulong required)
     {
         var available = Available(directory);

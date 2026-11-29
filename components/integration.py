@@ -101,6 +101,11 @@ def release(root):
     return values
 
 
+def installation_environment(source):
+    return dict(architecture='x86_64', os_id=source['ID'], os_version=source['VERSION_ID'],
+                os_build=source.get('BUILD_ID'), kernels=source['KERNELS'])
+
+
 def load_manifest(payload):
     path = Path(payload) / 'integration/manifest.json'
     if path.is_symlink(): raise ValueError('Integration manifest cannot be a link')
@@ -151,8 +156,7 @@ def device_plan(payload, options, source):
     if 'component_release' in package or package.get('purpose') == 'maintenance':
         raise ValueError('Maintenance-only packages cannot be selected for image installation')
     hardware_id = package.get('device_id', package['id'].split(':', 1)[-1])
-    environment = dict(architecture='x86_64', os_id=source['ID'], os_version=source['VERSION_ID'], device_id=hardware_id,
-                       kernels=source['KERNELS'])
+    environment = dict(installation_environment(source), device_id=hardware_id)
     if not compatible(package, environment): raise ValueError('Selected device package is incompatible with the actual image')
     from maintenance.shared_models import check_fingerprint_model
     for component in package['components']:
@@ -216,6 +220,15 @@ def device_plan(payload, options, source):
         descriptor['legacy_recovery_contract'] = package['legacy_recovery_contract']
     if legacy_choice is not None:
         descriptor['legacy_selection'] = legacy_choice
+    if package['id'] in ('device:oxp3', 'device:x2-mini') and any(
+            component['id'] == 'oxp3:legacy-adaptation' for component in plan['components']):
+        effective = legacy_choice
+        if effective is None:
+            frozen = next((row for row in package.get('files', []) if row['path'] == 'selection.json'), None)
+            if frozen is not None:
+                effective = json.loads(checked(folder, dict(frozen, source='selection.json')))
+        if effective and 'oxp3:decky' in effective['plugins']:
+            descriptor['prepare_decky_home'] = True
     return folder, plan['components'], environment, descriptor
 
 
@@ -289,12 +302,12 @@ def device_hook_environment(descriptor, component, efi_review_path=None):
     return environment
 
 
-def authenticate_oxp3_efi(root, payload, options):
+def authenticate_oxp3_efi(root, payload, options, *, planned=None):
     """Authenticate the one fixed split-lock bridge before any guest write."""
     from maintenance.ssd_boot import digest
     from protocol import validate_package
     from oxp3_efi_provider import verify
-    package_root, components, _, descriptor = device_plan(Path(payload), options, release(root))
+    package_root, components, _, descriptor = planned if planned is not None else device_plan(Path(payload), options, release(root))
     choice = descriptor.get('legacy_selection')
     if (descriptor.get('id') != 'device:oxp3'
             or descriptor.get('oxp3_efi_contract') != {'kind': 'oxp3-split-lock-efi-v1', 'component': 'oxp3:legacy-adaptation'}
@@ -312,12 +325,12 @@ def authenticate_oxp3_efi(root, payload, options):
     return dict(source=source, selection=choice)
 
 
-def authenticate_x2_efi(root, payload, options):
+def authenticate_x2_efi(root, payload, options, *, planned=None):
     """Authenticate the X2-owned fixed bridge and its independently pinned closure."""
     from maintenance.ssd_boot import digest
     from protocol import validate_package
     from x2_efi_provider import verify
-    package_root, components, _, descriptor = device_plan(Path(payload), options, release(root))
+    package_root, components, _, descriptor = planned if planned is not None else device_plan(Path(payload), options, release(root))
     choice = descriptor.get('legacy_selection')
     if (descriptor.get('id') != 'device:x2-mini'
             or descriptor.get('x2_efi_contract') != {'kind': 'x2-split-lock-efi-v1', 'component': 'oxp3:legacy-adaptation'}
@@ -334,11 +347,11 @@ def authenticate_x2_efi(root, payload, options):
                             selection_sha256=digest(choice)), selection=choice)
 
 
-def authenticate_oxp3_full_efi(root, payload, options):
+def authenticate_oxp3_full_efi(root, payload, options, *, planned=None):
     from maintenance.ssd_boot import digest
     from protocol import validate_package
     from oxp3_full_efi_provider import verify
-    package_root, components, _, descriptor = device_plan(Path(payload), options, release(root))
+    package_root, components, _, descriptor = planned if planned is not None else device_plan(Path(payload), options, release(root))
     choice = descriptor.get('legacy_selection')
     if (descriptor.get('id') != 'device:oxp3'
             or descriptor.get('oxp3_full_efi_contract') != {'kind':'oxp3-full-split-lock-efi-v1','component':'oxp3:legacy-adaptation'}
@@ -356,13 +369,14 @@ def authenticate_oxp3_full_efi(root, payload, options):
 
 
 def authenticate_model_efi(root, payload, options):
-    _, _, _, descriptor = device_plan(Path(payload), options, release(root))
+    planned = device_plan(Path(payload), options, release(root))
+    descriptor = planned[3]
     if descriptor['id'] == 'device:oxp3':
         if descriptor.get('oxp3_full_efi_contract'):
-            return authenticate_oxp3_full_efi(root,payload,options)
-        return authenticate_oxp3_efi(root, payload, options)
+            return authenticate_oxp3_full_efi(root, payload, options, planned=planned)
+        return authenticate_oxp3_efi(root, payload, options, planned=planned)
     if descriptor['id'] == 'device:x2-mini':
-        return authenticate_x2_efi(root, payload, options)
+        return authenticate_x2_efi(root, payload, options, planned=planned)
     raise ValueError('No reviewed fixed EFI provider for selected model')
 
 
@@ -371,7 +385,7 @@ def install_plan(options, source, slot):
                 mode='vanilla' if options.get('install_mode') == 'vanilla' else 'normal',
                 slot=slot, components=[],
                 source=dict(id=source['ID'], version=source['VERSION_ID'], build=source['BUILD_ID'], kernels=source['KERNELS']),
-                environment=dict(architecture='x86_64', os_id=source['ID'], os_version=source['VERSION_ID'], kernels=source['KERNELS']),
+                environment=installation_environment(source),
                 maintenance=dict(id='core:maintenance', version='0.1.0', state_schema=1))
 
 
@@ -393,6 +407,9 @@ def verify_device_components(root, payload, options, slot, installed, model_revi
     folder, components, environment, descriptor = device_plan(payload, options, release(root))
     identities = {component['id'] for component in components}
     if recorded != identities: raise ValueError('Installed device components differ from the authenticated selection')
+    if descriptor.get('prepare_decky_home'):
+        from plugin_installer import verify_decky_home
+        verify_decky_home(root)
     Engine = maintenance_api(payload)
     engine = Engine(root, Path(root) / 'var/lib/boiler/maintenance', read_only=True)
     for component in components:
@@ -758,6 +775,9 @@ def stage(root, payload, options, slot, password_hash=None, target_disk=None, ss
                 result['install_plan']['firmware_boot'] = dict(component='core:firmware-boot', operation=operation,
                     cpu=microcode_profile, graphics=graphics_profile, proof=shared_boot_proof)
     _stage_mark(slot, 'firmware', clock)
+    if device_components and descriptor.get('prepare_decky_home'):
+        from plugin_installer import prepare_decky_home
+        prepare_decky_home(root)
     for component in device_components:
         if component.get('ssd_boot_policy'): continue
         if component['id'] == 'onexplayer:intel-microcode':
@@ -804,6 +824,9 @@ def stage(root, payload, options, slot, password_hash=None, target_disk=None, ss
         result['components'][system_presets.IDENTITY] = dict(status='files_installed', operation=operation,
             language=preset_language, password_set=options.get('set_deck_password', False),
             ssh_enabled=options.get('enable_ssh', False), activation='next-boot')
+        if preset_language != 'system':
+            result['components'][system_presets.IDENTITY]['steam_language_seed'] = (
+                'prepared' if system_presets.STEAM_SCRIPT in preset_files else 'unsupported')
         result['install_plan']['components'].append(preset_component)
     _stage_mark(slot, 'presets', clock)
     if retained_item is not None:

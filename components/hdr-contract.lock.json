@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerHdrContractLock",
+  "resource": "resource:gamma22-hdr-game",
+  "source": {
+    "repository": "https://github.com/FlightDan/OneXPlayer3-SteamOS",
+    "commit": "72f864e0498c10366493c74608c5ffed62cc99ca",
+    "upstream_path": "windows-installer/components/hdr/upstream.lua",
+    "project_local_path": "adaptations/brands/onexplayer/oxp3/scripts/hdr/upstream.lua",
+    "upstream_size": 5836,
+    "upstream_sha256": "a37042dbcbcb91515244bf42ec3f5efe96e04b9e417b6945dd476b31e48ae846"
+  },
+  "files": [
+    {
+      "path": "payload/game/common.lua",
+      "size": 6340,
+      "sha256": "a2a2ba7728de035e5f067c622ab0a409617e2e0cf8b7ea95b57ce106315924ed"
+    },
+    {
+      "path": "licenses/HDR-MIT.txt",
+      "size": 1070,
+      "sha256": "1959942e9e263938024cbd4d8c63bba342647877777dd48056c467672dcb915a"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -152,6 +153,17 @@ public static class PartitionPickerChecks
         T Find<T>(string name) => (T)window.FindName(name);
         void Click(string name) => Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var picker = Find<PartitionPicker>("PartitionSelector");
+        var languagePicker = Find<ComboBox>("InstallerLanguage");
+        window.UpdateLayout();
+        Require(languagePicker.Style == window.FindResource("SourceDropdown") && languagePicker.ActualHeight >= 48,
+            "language-picker-uses-rounded-dropdown-with-touch-height");
+        var languagePopup = (Popup)languagePicker.Template.FindName("PART_Popup", languagePicker);
+        languagePicker.IsDropDownOpen = true;
+        window.UpdateLayout();
+        Require(languagePopup.IsOpen && languagePopup.Child is Border { CornerRadius.TopLeft: 8,
+            Child: ScrollViewer { PanningMode: PanningMode.VerticalOnly } } && languagePicker.Items.Count == 8,
+            "language-dropdown-opens-with-rounded-scrollable-language-list");
+        languagePicker.IsDropDownOpen = false;
 
         // Exercise the source-first route with a valid internal target, then
         // satisfy it through real inspection, never through injected cache flags.
@@ -341,14 +353,27 @@ public static class PartitionPickerChecks
             dialog.Close();
         }
         InstallerI18n.SetLanguage("zh-CN");
-        foreach (var size in new[] { new Size(1060,790), new Size(850,620) })
+        foreach (var size in new[] { new Size(1060,790), new Size(850,620), new Size(640,620) })
         {
             window.Width = size.Width; window.Height = size.Height;
             foreach (var step in new[] { 0,3 })
             {
                 window.PreviewStep(step); window.UpdateLayout();
                 var root = (FrameworkElement)window.Content; root.Measure(size); root.Arrange(new Rect(size)); root.UpdateLayout();
-                if (step == 0) { picker.BringIntoView(); window.UpdateLayout(); }
+                if (step == 0)
+                {
+                    picker.BringIntoView(); window.UpdateLayout();
+                    var capacity = picker.CapacityInput.TransformToAncestor(picker).Transform(new Point());
+                    var placement = picker.AlignLeft.TransformToAncestor(picker).Transform(new Point());
+                    var right = picker.AlignRight.TransformToAncestor(picker).Transform(new Point()).X + picker.AlignRight.ActualWidth;
+                    Require(right <= picker.ActualWidth + 1, $"placement-controls-fit-{size.Width}");
+                    if (size.Width == 1060)
+                        Require(Math.Abs(capacity.Y - placement.Y) < 1 && placement.X > capacity.X + picker.CapacityInput.ActualWidth,
+                            "placement-and-capacity-share-a-row");
+                    if (size.Width == 640)
+                        Require(placement.Y >= capacity.Y + picker.CapacityInput.ActualHeight && Math.Abs(placement.X - capacity.X) < 1,
+                            "placement-wraps-below-capacity-in-narrow-window");
+                }
                 var next = Find<Button>("NextButton"); var pos = next.TransformToAncestor(root).Transform(new Point());
                 Require(pos.Y + next.ActualHeight <= size.Height && pos.X + next.ActualWidth <= size.Width, $"footer-visible-{size.Width}-step-{step}");
                 WizardChecks.ExportSvg(root, size, Path.Combine(directory, $"layout-{size.Width}-step-{step}.svg"));

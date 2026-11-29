@@ -10,7 +10,6 @@ public partial class MainWindow
 {
     private Border? currentHardwarePanel;
     private Button? currentHardwareDetectButton;
-    private TextBlock? currentHardwareTitle, currentHardwareIntro;
     private TextBlock? currentHardwareStatus;
     private StackPanel? currentHardwareResults;
     private bool currentHardwareDetectionBusy;
@@ -23,17 +22,27 @@ public partial class MainWindow
 
     private Border CreateCurrentHardwarePanel()
     {
-        var panel = currentHardwarePanel = new Border { Background = BoilerBrush("#F7F9FC"), BorderBrush = BoilerBrush("#DFE6F0"), BorderThickness = new(1), CornerRadius = new(8), Padding = new(10), Margin = new(0, 10, 0, 8) };
-        var body = new StackPanel(); panel.Child = body;
-        currentHardwareTitle = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-        currentHardwareIntro = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = BoilerBrush("#61728A"), Margin = new(0, 4, 0, 8) };
-        body.Children.Add(currentHardwareTitle); body.Children.Add(currentHardwareIntro);
-        currentHardwareDetectButton = new Button { Name = "DetectCurrentComputerHardware", MinHeight = 38, HorizontalAlignment = HorizontalAlignment.Left, Padding = new(12, 6, 12, 6) };
-        System.Windows.Automation.AutomationProperties.SetName(currentHardwareDetectButton, PartitionInventory.L("识别当前电脑硬件", "Detect this computer's hardware"));
-        currentHardwareDetectButton.Click += async (_, _) => { StartCurrentHardwareSelection(); await DetectCurrentHardwareAsync(); };
+        var body = new StackPanel();
+        var panel = currentHardwarePanel = CreateCustomBuildSection(body);
+        currentHardwareDetectButton = new Button
+        {
+            Name = "DetectCurrentComputerHardware", MinHeight = 48, HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new(12, 6, 12, 6), Margin = new(0), Background = BoilerBrush("#2968D9"),
+            Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.SemiBold,
+            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }
+        };
+        currentHardwareDetectButton.Click += async (_, _) => await DetectCurrentHardwareAsync();
         currentHardwareStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = BoilerBrush("#61728A"), Margin = new(0, 6, 0, 4) };
         currentHardwareResults = new StackPanel();
-        body.Children.Add(currentHardwareDetectButton); body.Children.Add(currentHardwareStatus); body.Children.Add(currentHardwareResults);
+        var actions = new Grid();
+        actions.ColumnDefinitions.Add(new ColumnDefinition());
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.Children.Add(currentHardwareDetectButton);
+        customSelectedOnlyFilter = new CheckBox { MinHeight = 48, Margin = new(8, 0, 0, 0) };
+        Grid.SetColumn(customSelectedOnlyFilter, 1);
+        actions.Children.Add(customSelectedOnlyFilter);
+        body.Children.Add(actions);
+        body.Children.Add(currentHardwareStatus); body.Children.Add(currentHardwareResults);
         RefreshCurrentHardwareUi();
         return panel;
     }
@@ -50,11 +59,7 @@ public partial class MainWindow
         RefreshCurrentHardwareUi();
     }
 
-    private void StartCurrentHardwareSelection()
-    {
-        if (!optionsPanel.GenericHardwareAllowed || !optionsPanel.HasHardwareTarget) return;
-        optionsPanel.StartAutomaticHardwareDetection();
-    }
+    private bool CanAutoSelectCurrentHardware => optionsPanel.GenericHardwareAllowed && optionsPanel.HasLocalHardwareTarget;
 
     private async Task DetectCurrentHardwareAsync()
     {
@@ -63,7 +68,13 @@ public partial class MainWindow
         try
         {
             // SetupAPI is called only for the PC running this UI. The result is neither logged nor put in an install request.
-            currentHardwareDetection = await Task.Run(() => BoilerCustomComponentHardware.Match(CurrentHardwareReaderForChecks()));
+            var inventory = Task.Run(() => BoilerCustomComponentHardware.Match(CurrentHardwareReaderForChecks()));
+            if (CanAutoSelectCurrentHardware)
+            {
+                optionsPanel.StartAutomaticHardwareDetection();
+                await Task.WhenAll(inventory, optionsPanel.ActiveWirelessDetection, optionsPanel.ActiveGraphicsDetection, optionsPanel.ActiveCpuDetection);
+            }
+            currentHardwareDetection = await inventory;
         }
         catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException or SecurityException or PlatformNotSupportedException or InvalidOperationException)
         { currentHardwareDetection = null; currentHardwareDetectionError = error.Message; }
@@ -72,24 +83,23 @@ public partial class MainWindow
 
     private void RefreshCurrentHardwareUi()
     {
-        if (currentHardwareDetectButton == null || currentHardwareTitle == null || currentHardwareIntro == null || currentHardwareStatus == null || currentHardwareResults == null) return;
-        currentHardwarePanel!.Visibility = selectedDevicePackage == null ? Visibility.Visible : Visibility.Collapsed;
-        currentHardwareTitle.Text = PartitionInventory.L("识别当前电脑硬件", "Detect this computer's hardware");
-        currentHardwareIntro.Text = optionsPanel.GenericHardwareAllowed
-            ? PartitionInventory.L("识别当前 Windows 电脑；为其他电脑准备外接磁盘时请手动选择。确认安装位置后，识别会按 CPU 品牌选择微码和调频，并选择匹配的无线与核显选项。所有选项仍可调整。", "Detection reads this Windows computer. Select manually for an external disk intended for another computer. After the destination is confirmed, detection selects microcode and CPU frequency by vendor and matching wireless and graphics options. All options remain adjustable.")
-            : PartitionInventory.L("识别当前 Windows 电脑的部件，辅助选择对应构件。", "Identify components on this Windows computer to help choose matching components.");
-        System.Windows.Automation.AutomationProperties.SetName(currentHardwareDetectButton, currentHardwareTitle.Text);
+        if (currentHardwareDetectButton == null || currentHardwareStatus == null || currentHardwareResults == null) return;
+        var showDetector = selectedDevicePackage == null;
+        currentHardwareDetectButton.Visibility = showDetector ? Visibility.Visible : Visibility.Collapsed;
         currentHardwareDetectButton.IsEnabled = !currentHardwareDetectionBusy && !CurrentHardwareUiBusy;
-        currentHardwareDetectButton.Content = currentHardwareDetectionBusy ? PartitionInventory.L("正在识别当前电脑硬件…", "Detecting this computer's hardware…")
-            : optionsPanel.GenericHardwareAllowed && optionsPanel.HasHardwareTarget ? PartitionInventory.L("识别并选择本机选项", "Detect and select for this computer")
-            : PartitionInventory.L("识别当前电脑硬件", "Detect this computer's hardware");
-        System.Windows.Automation.AutomationProperties.SetName(currentHardwareDetectButton, (string)currentHardwareDetectButton.Content);
+        var caption = (TextBlock)currentHardwareDetectButton.Content;
+        caption.Text = currentHardwareDetectionBusy ? PartitionInventory.L("正在匹配硬件…", "Matching hardware…")
+            : PartitionInventory.L("自动勾选匹配硬件", "Auto-select matching hardware");
+        System.Windows.Automation.AutomationProperties.SetName(currentHardwareDetectButton, caption.Text);
         currentHardwareResults.Children.Clear();
-        if (currentHardwareDetectionBusy) { currentHardwareStatus.Text = PartitionInventory.L("正在读取当前电脑硬件…", "Reading this computer's hardware…"); return; }
-        if (currentHardwareDetectionError != null) { currentHardwareStatus.Text = PartitionInventory.L("无法读取当前电脑的部件识别清单；请重试或手动选择。", "Could not read this computer's component inventory. Retry or select manually."); return; }
-        if (currentHardwareDetection == null) { currentHardwareStatus.Text = PartitionInventory.L("来源：当前电脑。请按识别结果选择构件。", "Source: this computer. Choose components based on the results."); return; }
-        currentHardwareStatus.Text = PartitionInventory.L("来源：当前电脑。请按识别结果选择构件。", "Source: this computer. Choose components based on the results.");
-        foreach (var result in currentHardwareDetection.Results)
+        currentHardwareResults.Visibility = showDetector ? Visibility.Visible : Visibility.Collapsed;
+        var showResults = !currentHardwareDetectionBusy && currentHardwareDetection != null;
+        currentHardwareStatus.Text = !showDetector || currentHardwareDetectionBusy ? "" : currentHardwareDetectionError != null
+            ? PartitionInventory.L("读取硬件失败，请重试或手动选择。", "Could not read hardware. Retry or select manually.")
+            : showResults ? CurrentHardwareResultSource() : "";
+        currentHardwareStatus.Visibility = currentHardwareStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (!showResults) return;
+        foreach (var result in currentHardwareDetection!.Results)
         {
             var state = result.State switch { BoilerCustomComponentHardware.MatchState.Matched => PartitionInventory.L("已匹配", "Matched"), BoilerCustomComponentHardware.MatchState.Candidate => PartitionInventory.L("候选", "Candidate"), _ => PartitionInventory.L("未找到", "Not found") };
             var color = result.State switch { BoilerCustomComponentHardware.MatchState.Matched => BoilerBrush("#176B3A"), BoilerCustomComponentHardware.MatchState.Candidate => BoilerBrush("#8A5A00"), _ => BoilerBrush("#61728A") };
@@ -101,6 +111,12 @@ public partial class MainWindow
             currentHardwareResults.Children.Add(row);
         }
     }
+
+    private string CurrentHardwareResultSource() => CanAutoSelectCurrentHardware
+        ? PartitionInventory.L("来源：当前 Windows 电脑。", "Source: this Windows computer.")
+        : Kind == InstallationTargetKind.ExternalDisk
+            ? PartitionInventory.L("来源：当前 Windows 电脑。外接目标请手动选择。", "Source: this Windows computer. Select components for an external target manually.")
+            : PartitionInventory.L("来源：当前 Windows 电脑。确认本机安装位置后可自动勾选。", "Source: this Windows computer. Confirm an internal destination to auto-select components.");
 
     private static string CurrentHardwareName(string id) => id switch { "intel-xevma" => "Intel xeVMA", "intel-be201-firmware" => "Intel BE201", "realtek-alc245-speaker" => PartitionInventory.L("Realtek ALC245 扬声器", "Realtek ALC245 speaker"), "bmi260-gyro" => PartitionInventory.L("BMI260 陀螺仪", "BMI260 gyro"), "fingerprint-bf63112" => PartitionInventory.L("指纹传感器 BF63112", "Fingerprint sensor BF63112"), "fingerprint-fte3600" => PartitionInventory.L("指纹传感器 FTE3600", "Fingerprint sensor FTE3600"), _ => id };
     private string CurrentHardwareAvailability(string id)

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,8 @@ import zipfile
 import test_toon_runtime_catalog as fixtures
 from test_toon_runtime_catalog import catalog, ROOT
 
-GIT=os.environ.get('BOILER_GIT_EXE','git')
+from scripts.trusted_git import resolve_git_executable
+GIT=resolve_git_executable()
 
 class FirstPackageTests(unittest.TestCase):
     def test_new_model_builds_and_checks_selected_sources_and_hooks(self):
@@ -108,12 +110,105 @@ class FirstPackageTests(unittest.TestCase):
             git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
             git('remote','add','origin','https://github.com/FlightDan/Boiler-adaptations.git')
             git('add','devices/example/future.toon','model-source-files.json','brands/example/future/config','brands/example/future/verify.sh',attribution,definition,license,'common/audio/realtek/alc245/speaker-route','common/ssd/acer/gm7/components.toon')
+            if (source/'device.json').is_file():
+                git('add', 'device.json')
             git('commit','-qm','Synthetic source');commit=git('rev-parse','HEAD').decode().strip()
             signed_candidate=root/'git-bound'; result=cli('build',signed_candidate,['--source-commit',commit])
             self.assertEqual(result.returncode,0,result.stderr)
             manifest=json.loads((signed_candidate/'package/manifest.json').read_bytes())
             self.assertEqual(manifest['source'],dict(kind='github',repository='FlightDan/Boiler-adaptations',commit=commit))
             self.assertEqual(manifest['trust'],dict(status='index-signature-required',official_release=False))
+            if (source/'index.json').is_file():
+                slug = 'plugin:fixture'
+                descriptor = dict(schema_version=1, kind='BoilerComponentDescriptor', id=slug,
+                    name={'en':'Fixture plugin','zh':'插件夹具'}, description={'en':'Synthetic test','zh':'仅用于测试'},
+                    category='plugins', applicability={}, references=[], installation=dict(kind='engine-hooks-v1',
+                        script='install.sh', phases=['apply','verify','restore'], source='Test fixture',
+                        version='1.0.0', provenance='No installed software'), tests=[])
+                index_file = source/'index.json'
+                index_value = json.loads(index_file.read_bytes())
+                script = (b'#!/bin/bash\n# boiler-script: 1\nset -eu\ntarget="$2/etc/catalog-fixture"\n'
+                          b'case "$1" in\napply) printf "fixture\\n" > "$target" ;;\n'
+                          b'verify) test "$(cat "$target")" = fixture ;;\n'
+                          b'restore) rm -- "$target" ;;\n*) exit 2 ;;\nesac\n')
+                hook_model=parser.loads(original)
+                base_slug = 'plugin:fixture-base'
+                hook_model['catalog_components']=[slug, base_slug]
+                guide = hook_model['components'][0]
+                guide['id'] = 'fixture'
+                hook_model['components'].extend([
+                    dict(guide, id='test-extension', catalog_id=slug, dependencies=['test-prerequisite', guide['id']]),
+                    dict(guide, id='test-prerequisite', catalog_id=base_slug, dependencies=[]),
+                ])
+                path.write_text(parser.dumps(hook_model),encoding='utf-8')
+                catalog_files = {}
+                base_script = script.replace(b'/etc/catalog-fixture', b'/etc/catalog-prerequisite')
+                for directory, identity, contents in (('fixture', slug, script), ('fixture-base', base_slug, base_script)):
+                    folder = 'common/decky/' + directory
+                    descriptor_path = folder + '/component.json'
+                    component_detail = dict(descriptor, id=identity)
+                    summary = {key: component_detail[key] for key in ('id', 'name', 'description', 'category', 'tests')}
+                    index_value['components'].append(dict(summary, path=descriptor_path, installation={'kind':'engine-hooks-v1'}))
+                    catalog_files[descriptor_path] = json.dumps(component_detail).encode()
+                    catalog_files[folder + '/install.sh'] = contents
+                catalog_files['index.json'] = json.dumps(index_value).encode()
+                for name, raw in catalog_files.items():
+                    target=source/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+                    index['files']=[row for row in index['files'] if row['path']!=name]
+                    index['files'].append(dict(path=name,size=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
+                index_path.write_text(json.dumps(index),encoding='utf-8')
+                git('add', 'devices/example/future.toon', 'model-source-files.json', *catalog_files)
+                git('commit','-qm','Synthetic catalog plugin contribution'); commit=git('rev-parse','HEAD').decode().strip()
+                output=root/'catalog-hook'; result=cli('build',output,['--source-commit',commit])
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                package=json.loads((output/'package/manifest.json').read_bytes())
+                component=next(row for row in package['components'] if row['id']==slug)
+                self.assertEqual(set(component['hooks']),{'apply','verify','restore'})
+                self.assertEqual(component['requires'], [base_slug, 'future:fixture'])
+                with zipfile.ZipFile(output/'package.zip') as archive:
+                    self.assertEqual(json.loads(archive.read('manifest.json')), package)
+                    self.assertEqual(archive.read('scripts/catalog/plugin/fixture/device.sh'),script)
+                    self.assertEqual(archive.read('scripts/catalog/plugin/fixture-base/device.sh'), base_script)
+                    for phase, name in component['hooks'].items():
+                        self.assertIn(('device.sh" '+phase+' "$1"').encode(), archive.read(name))
+                sys.path.insert(0, str(ROOT/'components'))
+                try:
+                    from integration import device_plan
+                finally:
+                    sys.path.remove(str(ROOT/'components'))
+                payload_root = root/'install-payload'
+                shutil.copytree(output/'package', payload_root/'device-packages/example-future')
+                digest = hashlib.sha256((output/'package/manifest.json').read_bytes()).hexdigest()
+                options = dict(device_package='example-future', device_manifest_sha256=digest,
+                               device_trust='developer-session', device_components=[slug])
+                _, planned, _, _ = device_plan(payload_root, options, dict(ID='steamos', VERSION_ID='3.8.14', KERNELS=[]))
+                self.assertEqual([row['id'] for row in planned], [base_slug, 'future:fixture', slug])
+                if os.name == 'posix' and os.geteuid() == 0:
+                    from maintenance.engine import Engine, MaintenanceError
+                    from maintenance.models import execute_script_restore, plan_script_restore, record_owned_components
+                    target = root/'synthetic-guest'; (target/'etc').mkdir(parents=True)
+                    engine = Engine(target)
+                    with self.assertRaisesRegex(MaintenanceError, 'explicit privileged authorization'):
+                        engine.apply(planned[0], output/'package')
+                    for row in planned:
+                        installed = engine.apply(row, output/'package', allow_hooks=True)
+                        self.assertEqual(installed['status'], 'committed')
+                    self.assertEqual((target/'etc/catalog-prerequisite').read_text(), 'fixture\n')
+                    self.assertEqual((target/'etc/catalog-fixture').read_text(), 'fixture\n')
+                    record_owned_components(engine, package['id'], digest, [base_slug, slug])
+                    for identity in (slug, base_slug):
+                        plan = plan_script_restore(target, package['id'], identity, output/'package')
+                        execute_script_restore(target, plan, output/'package', reviewed_sha256=plan['review_sha256'])
+                    self.assertFalse((target/'etc/catalog-fixture').exists())
+                    self.assertFalse((target/'etc/catalog-prerequisite').exists())
+                valid_toon = path.read_bytes()
+                duplicate = parser.loads(valid_toon)
+                duplicate['components'].append(dict(duplicate['components'][-1], id='duplicate-prerequisite'))
+                path.write_text(parser.dumps(duplicate), encoding='utf-8')
+                bad = cli('preflight')
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertIn('Duplicate model catalog component mapping', bad.stdout + bad.stderr)
+                path.write_bytes(valid_toon)
             path.write_text(path.read_text(encoding='utf-8')+'\n',encoding='utf-8')
             bad=cli('build',root/'changed',['--source-commit',commit]);self.assertNotEqual(bad.returncode,0)
             self.assertIn('differs from exact Git commit',bad.stderr)
@@ -122,3 +217,5 @@ class FirstPackageTests(unittest.TestCase):
             self.assertIn('differs from canonical inventory',bad.stdout+bad.stderr)
 
 if __name__=='__main__':unittest.main()
+
+

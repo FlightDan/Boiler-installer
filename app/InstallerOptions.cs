@@ -35,7 +35,12 @@ public static class InstallerOptions
     internal static bool AllowsWireless(string mode, bool hasPackage) => !hasPackage && mode is "custom" or "vanilla";
     private static readonly object catalogLock = new();
     private static OptionCatalog? catalogCache;
+    private static AdaptationCatalog? adaptationCache;
     private static string catalogStamp = "";
+    internal static AdaptationCatalog? Adaptations
+    {
+        get { _ = Catalog; lock (catalogLock) return adaptationCache; }
+    }
     public static OptionCatalog Catalog
     {
         get
@@ -43,7 +48,8 @@ public static class InstallerOptions
             var path = Path.Combine(Backend.Root, "components/options.json");
             var payloadPath = Path.Combine(Backend.Root, "cache/integration/manifest.json");
             string Stamp(string file) => File.Exists(file) ? new FileInfo(file).Length + ":" + File.GetLastWriteTimeUtc(file).Ticks : "missing";
-            var stamp = Stamp(path) + "|" + Stamp(payloadPath);
+            var stamp = Stamp(path) + "|" + Stamp(payloadPath) + "|" + Stamp(Path.Combine(Backend.Root, "components/model-catalog/lock.json"))
+                + "|" + Stamp(Path.Combine(Backend.Root, "adaptations/index.json"));
             lock (catalogLock)
             {
                 if (catalogCache != null && catalogStamp == stamp) return catalogCache;
@@ -52,7 +58,9 @@ public static class InstallerOptions
                     ?? throw new IOException("Missing installer option catalog.");
                 // The static catalog describes what can exist; the shipped component
                 // payload decides what this build can actually deliver.
-                catalogCache = ApplyPayloadAvailability(catalog, payloadPath);
+                var adaptations = AdaptationCatalog.Load(Backend.Root);
+                catalogCache = ApplyPayloadAvailability(adaptations?.WithOptions(catalog) ?? catalog, payloadPath);
+                adaptationCache = adaptations;
                 catalogStamp = stamp;
                 return catalogCache;
             }
@@ -219,6 +227,7 @@ public sealed partial class InstallerOptionsPanel : StackPanel
     private HardwarePreferences? CurrentHardwarePreferences => hardwareTarget != null ? hardwarePreferences[hardwareTarget] : null;
     internal bool GenericHardwareAllowed => wirelessOptionsAllowed;
     internal bool HasHardwareTarget => hardwareTarget != null;
+    internal bool HasLocalHardwareTarget => hardwareTarget?.Bus is "NVMe" or "SATA";
     internal event Action? HardwareContextChanged;
     internal void SetHardwareTarget(HardwarePreferenceTarget? target)
     {

@@ -110,6 +110,28 @@ internal static class PhysicalGptChecks
         Refuse(()=>newGpt.ForFirmware(plan.Added[0] with{Size=512}),"firmware-range-mismatch-refused");
         var repeated=newTable.ToArray();newTable.AsSpan(5*128,128).CopyTo(repeated.AsSpan(20*128));
         Refuse(()=>new PhysicalGpt(repeated).ForFirmware(plan.Added[0]),"firmware-duplicate-guid-refused");
+        // Simulate Windows Disk Management sorting GPT entries by offset when the user creates an NTFS volume in the unallocated gap before rebooting.
+        var userData=new NativePartition(25,plan.Preserved[2].Offset+plan.Preserved[2].Size,64*1048576,Guid.NewGuid(),1,"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7");
+        var sortedRecords=plan.Preserved.Append(userData).Concat(plan.Added.Select(p=>p.Native)).OrderBy(p=>p.Offset).ToArray();
+        var sortedBytes=Native(plan,sortedRecords);
+        for(var i=0;i<sortedRecords.Length;i++)
+        {
+            var match=plan.Added.FirstOrDefault(a=>a.Id==sortedRecords[i].Id);
+            if(match!=null)
+            {
+                var at=48+i*144;
+                BinaryPrimitives.WriteUInt64LittleEndian(sortedBytes.AsSpan(at+64),match.Attributes);
+                sortedBytes.AsSpan(at+72,72).Clear();
+                Encoding.Unicode.GetBytes(match.Name).CopyTo(sortedBytes.AsSpan(at+72));
+            }
+        }
+        var sortedGpt=new PhysicalGpt(Gpt(sortedBytes));
+        sortedGpt.RequirePreserved(plan.Preserved);
+        foreach(var added in plan.Added) _ = sortedGpt.ForFirmware(added);
+        Require(newGpt.ForFirmware(plan.Added[0]).Number==6 && sortedGpt.ForFirmware(plan.Added[0]).Number==5,
+            "windows-repartition-sorts-gpt-and-shifts-esp-slot-from-six-to-five");
+        Refuse(()=>sortedGpt.RequirePreserved(plan.Preserved.Append(userData with{Id=Guid.NewGuid()}).ToArray()),"missing-preserved-partition-in-gpt-refused");
+        Refuse(()=>sortedGpt.RequirePreserved(plan.Preserved.Select((p,i)=>i==0?p with{Size=p.Size+512}:p).ToArray()),"resized-preserved-partition-in-gpt-refused");
         return events.ToArray();
     }
 }

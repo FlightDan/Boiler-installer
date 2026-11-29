@@ -147,7 +147,7 @@ def _compat(value):
     if not isinstance(value, dict):
         _fail("Invalid compatibility")
     for key, entries in value.items():
-        if key not in ("architectures", "os_ids", "device_ids", "os_versions", "kernels"):
+        if key not in ("architectures", "os_ids", "device_ids", "os_versions", "os_builds", "kernels"):
             _fail("Unknown compatibility field")
         if not isinstance(entries, list) or not entries or any(not isinstance(s,str) or not s for s in entries):
             _fail("Invalid compatibility list")
@@ -160,7 +160,7 @@ def compatible(manifest, environment):
     if minimum and tuple(map(int, minimum.split('.'))) > tuple(map(int, ENGINE_VERSION.split('.'))):
         return False
     for key, actual in (("architectures", "architecture"), ("os_ids", "os_id"),
-                        ("os_versions", "os_version")):
+                        ("os_versions", "os_version"), ("os_builds", "os_build")):
         allowed = manifest.get("compatibility", {}).get(key)
         if allowed and environment.get(actual) not in allowed:
             return False
@@ -458,16 +458,47 @@ def validate_package(directory, *, allow_unsigned=False, expected_manifest_sha25
         _fail("Anchored manifest digest changed")
     obj=validate_manifest(_decode_json(raw),"DevicePackage")
     inventory={e["path"]:e for e in obj.get("files",[])}
+    _check_package_tree(root, inventory)
+    for name, entry in inventory.items(): verify_file(confined(root,name),entry)
+    _validate_package_structure(root, obj, inventory)
+    # Cache only a tree that stayed byte-identical for the whole validation.
+    if initial_signature is not None and _package_signature(root) == initial_signature:
+        _store_validated_package(cache_key, initial_signature, obj)
+    return obj
+
+
+def _store_validated_package(cache_key, signature, obj):
+    if signature is None:
+        return
+    if cache_key not in _VALIDATED_PACKAGES and len(_VALIDATED_PACKAGES) >= _MAX_VALIDATED_PACKAGES:
+        _VALIDATED_PACKAGES.pop(next(iter(_VALIDATED_PACKAGES)))
+    _VALIDATED_PACKAGES[cache_key] = (signature, copy.deepcopy(obj))
+
+
+def _cache_validated_package(directory, expected_manifest_sha256, obj):
+    if expected_manifest_sha256 is None or not _HASH.fullmatch(expected_manifest_sha256):
+        return
+    root = _filesystem_path(directory).resolve()
+    _store_validated_package((str(root), expected_manifest_sha256), _package_signature(root), obj)
+
+
+def _check_package_tree(root, inventory):
+    actual = set()
+    for path in root.rglob("*"):
+        if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+            _fail("Package contains a link")
+        if path.is_file():
+            actual.add(path.relative_to(root).as_posix())
+    if actual != {"manifest.json", *inventory}:
+        _fail("Package inventory does not match directory")
+
+
+def _validate_package_structure(root, obj, inventory):
     if isinstance(obj.get("maintenance_entry"), str) and obj["maintenance_entry"] not in inventory:
         _fail("Legacy maintenance entry absent from package inventory")
-    actual=set()
-    for path in root.rglob("*"):
-        if path.is_symlink() or (hasattr(path,"is_junction") and path.is_junction()): _fail("Package contains a link")
-        if path.is_file(): actual.add(path.relative_to(root).as_posix())
-    if actual != {"manifest.json",*inventory}: _fail("Package inventory does not match directory")
-    for name, entry in inventory.items(): verify_file(confined(root,name),entry)
     for reference in obj.get('resources', []):
-        if reference['path'] not in inventory: _fail('Model resource record absent from inventory')
+        if reference['path'] not in inventory:
+            _fail('Model resource record absent from inventory')
     resource_references = [r for r in obj.get('resources', []) if r['id'] == 'resource:intel-be201-firmware']
     if resource_references and any(row['path'] != 'common/network/intel/be201/resource.toon' for row in resource_references):
         _fail('Invalid fixed firmware resource reference')
@@ -500,16 +531,28 @@ def validate_package(directory, *, allow_unsigned=False, expected_manifest_sha25
         except (KeyError, TypeError, UnicodeError, ValueError) as exc:
             _fail('Invalid BE201 resource: ' + str(exc))
     for component in obj["components"]:
-        for entry in component.get("files",[]):
-            if entry["source"] not in inventory: _fail("Component source absent from package inventory")
-            inv=inventory[entry["source"]]
-            if any(inv[k]!=entry[k] for k in ("sha256","size")): _fail("Component source digest differs from inventory")
-        if any(p not in inventory for p in component.get("hooks",{}).values()): _fail("Hook absent from inventory")
-    # Cache only a tree that stayed byte-identical for the whole validation.
-    if initial_signature is not None and _package_signature(root) == initial_signature:
-        if len(_VALIDATED_PACKAGES) >= _MAX_VALIDATED_PACKAGES:
-            _VALIDATED_PACKAGES.pop(next(iter(_VALIDATED_PACKAGES)))
-        _VALIDATED_PACKAGES[cache_key] = (initial_signature, copy.deepcopy(obj))
+        for entry in component.get("files", []):
+            if entry["source"] not in inventory:
+                _fail("Component source absent from package inventory")
+            inv = inventory[entry["source"]]
+            if any(inv[k] != entry[k] for k in ("sha256", "size")):
+                _fail("Component source digest differs from inventory")
+        if any(p not in inventory for p in component.get("hooks", {}).values()):
+            _fail("Hook absent from inventory")
+
+
+def _validate_staged_package(directory, raw_manifest, *, expected_manifest_sha256):
+    """Finalize a freshly staged package whose file bytes were already SHA-256 verified while writing."""
+    if not _HASH.fullmatch(expected_manifest_sha256 or ""):
+        _fail("Invalid anchored manifest digest")
+    if hashlib.sha256(raw_manifest).hexdigest() != expected_manifest_sha256:
+        _fail("Anchored manifest digest changed")
+    root = _filesystem_path(directory).resolve()
+    obj = validate_manifest(_decode_json(raw_manifest), "DevicePackage")
+    inventory = {e["path"]: e for e in obj.get("files", [])}
+    _check_package_tree(root, inventory)
+    _validate_package_structure(root, obj, inventory)
+    _cache_validated_package(root, expected_manifest_sha256, obj)
     return obj
 
 

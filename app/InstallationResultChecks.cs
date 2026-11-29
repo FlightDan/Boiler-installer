@@ -19,6 +19,8 @@ internal static class InstallationResultChecks
         void Require(bool condition, string name) { if (!condition) throw new IOException(name); checks.Add(name); }
         var show = typeof(MainWindow).GetMethod("ShowResult", BindingFlags.Instance | BindingFlags.NonPublic)!;
         Find<PartitionPicker>("PartitionSelector").AutomaticReadEnabled = false;
+        window.BoilerModeForChecks("vanilla");
+        window.PreviewStep(6);
         window.WindowState = WindowState.Normal; window.ShowActivated = false; window.Show();
         BootSetupChecks.Acknowledge(window);
         foreach (var language in new[] { "zh-CN", "en-US" })
@@ -33,9 +35,12 @@ internal static class InstallationResultChecks
             var success = status is "awaiting-device-boot" or "complete";
             Require((Find<Border>("IncompleteCard").Visibility == Visibility.Collapsed) == success, language + "/" + status + "/completion-warning");
             Require((Find<StackPanel>("RestartPanel").Visibility == Visibility.Visible) == (success && physical), language + "/" + status + "/restart-eligibility");
-            Require((((SolidColorBrush)Find<TextBlock>("NavResult").Foreground).Color == Color.FromRgb(134,239,172)) == success, language + "/" + status + "/navigation-color");
+            Require(((SolidColorBrush)Find<TextBlock>("NavResult").Foreground).Color == Colors.White
+                && (((SolidColorBrush)Find<TextBlock>("NavProgress").Foreground).Color == Color.FromRgb(134, 239, 172)) == success, language + "/" + status + "/navigation-color");
             if (status != "awaiting-device-boot") continue;
-            Require(Find<TextBlock>("ResultScope").Text == MainWindow.BootResultGuidance(state), language + "/" + makeDefault + "/boot-guidance-matches-completed-task");
+            Require(Find<TextBlock>("ResultScope").Text == MainWindow.BootResultGuidance(state)
+                && Find<TextBlock>("ResultScope").Text.Contains(language == "zh-CN" ? "GPT 槽位" : "GPT slot reordering", StringComparison.Ordinal),
+                language + "/" + makeDefault + "/boot-guidance-matches-completed-task");
             var componentDirectory = InstallationController.SessionDirectory(state);
             Directory.CreateDirectory(componentDirectory);
             var componentReport = Path.Combine(componentDirectory, "components.json");

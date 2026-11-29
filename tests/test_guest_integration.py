@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -134,6 +135,29 @@ class GenericIntegrationChecks(unittest.TestCase):
                        device_legacy_options=dict(schema_version=1, repairs=['oxp3:input','oxp3:gyro'], plugins=[],
                                                   acknowledge_legacy_update_hold=True))
         return package, component, options
+
+    def test_decky_home_follows_selected_or_frozen_model_provider(self):
+        package, component, options = self.legacy_fixture()
+        package.update(version='1.0.0', components=[component])
+        options['device_components'] = [component['id']]
+        folder = self.root / 'device-packages/oxp3'
+        folder.mkdir(parents=True)
+        frozen = b'{"plugins":["oxp3:decky"]}'
+        (folder / 'selection.json').write_bytes(frozen)
+        package['files'] = [dict(path='selection.json', size=len(frozen), sha256=hashlib.sha256(frozen).hexdigest())]
+        source = dict(ID='steamos', VERSION_ID='3.10', KERNELS=['fixture'])
+        with mock.patch('protocol.validate_package', return_value=package), mock.patch(
+                'protocol.resolve_plan', return_value=dict(components=[component], device_warnings=[])):
+            def requires_home():
+                return device_plan(self.root, options, source)[3].get('prepare_decky_home', False)
+            self.assertFalse(requires_home())
+            options['device_legacy_options']['plugins'] = ['oxp3:decky']
+            self.assertTrue(requires_home())
+            del options['device_legacy_options']
+            self.assertTrue(requires_home())
+            (folder / 'selection.json').write_bytes(b'{}')
+            with self.assertRaisesRegex(ValueError, 'Locked payload'):
+                requires_home()
 
     def test_dynamic_legacy_selection_only_uses_authenticated_capability_contract(self):
         package, component, options = self.legacy_fixture()

@@ -180,5 +180,82 @@ class ProtocolTests(unittest.TestCase):
             index.write_bytes(index.read_bytes()+b"\n")
             with self.assertRaises(ProtocolError): verify_signed_index(index,signature,pem)
 
+    def test_hdr_common_lua_requires_independent_lock_digest_while_profiles_extend(self):
+        import copy
+        from protocol import hdr_contract
+
+        extended_profiles = dict(
+            hdr_contract.PROFILES,
+            **{"ayaneo-3": dict(full_frame=450, peak=1000, vendor="BOE", model="AY3-PANEL", timing=None)},
+        )
+        payload_files = [
+            {"path": "payload/game/common.lua", "size": hdr_contract.COMMON_SIZE, "sha256": hdr_contract.COMMON_SHA256},
+        ]
+        for key in extended_profiles:
+            raw = hdr_contract.profile_bytes(key, extended_profiles)
+            payload_files.append({
+                "path": f"payload/game/{key}.lua",
+                "size": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            })
+        resource = {
+            "id": hdr_contract.IDENTITY,
+            "version": hdr_contract.VERSION,
+            "profiles": extended_profiles,
+            "payload": {"files": payload_files},
+            "dependencies": [],
+            "hardware_requires": copy.deepcopy(hdr_contract.FACTS),
+            "verify": {"kind": "sha256-v1"},
+            "restore": {"kind": "transaction-backup-v1"},
+            "install": {
+                "kind": hdr_contract.KIND,
+                "files": [
+                    {
+                        "source": "payload/game/common.lua",
+                        "target": hdr_contract.TARGET + "98-boiler-gamma22.lua",
+                        "scope": "shared-home",
+                        "mode": 420,
+                    }
+                ],
+            },
+        }
+        hdr_contract.validate_contract(resource)
+
+        forged_sha = copy.deepcopy(resource)
+        forged_sha["payload"]["files"][0]["sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "HDR common implementation differs from the reviewed fixed handler"):
+            hdr_contract.validate_contract(forged_sha)
+
+        forged_size = copy.deepcopy(resource)
+        forged_size["payload"]["files"][0]["size"] = hdr_contract.COMMON_SIZE + 1
+        with self.assertRaisesRegex(ValueError, "HDR common implementation differs from the reviewed fixed handler"):
+            hdr_contract.validate_contract(forged_size)
+
+    def test_compatibility_supports_os_builds_and_subset_kernels(self):
+        from protocol.manifest import compatible
+
+        comp = dict(
+            component(),
+            compatibility={
+                "architectures": ["x86_64"],
+                "os_ids": ["steamos"],
+                "os_versions": ["3.10"],
+                "os_builds": ["20260924.1000"],
+                "kernels": ["7.2.4-valve1", "7.2.4-valve2"],
+            },
+        )
+        validate_manifest(comp)
+        base_env = {
+            "architecture": "x86_64",
+            "os_id": "steamos",
+            "os_version": "3.10",
+            "os_build": "20260924.1000",
+            "kernels": ["7.2.4-valve1"],
+        }
+        self.assertTrue(compatible(comp, base_env))
+        self.assertFalse(compatible(comp, dict(base_env, os_build="20261201.9999")))
+        self.assertFalse(compatible(comp, dict(base_env, kernels=[])))
+        self.assertFalse(compatible(comp, dict(base_env, kernels=["7.2.4-valve1", "7.2.4-unreviewed"])))
+
 
 if __name__=="__main__": unittest.main()

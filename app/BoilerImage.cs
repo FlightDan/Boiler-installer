@@ -46,9 +46,86 @@ internal static class BoilerImage
         return MediaSpace.InstallationBudget(physical, false);
     }
 
-    internal static async Task<(string Path, string Sha256)> SnapshotAsync(string input, string directory, CancellationToken token)
+    internal static void ValidateReviewedBinding(ReviewedSourceBinding binding)
+    {
+        if (binding.Length <= 0 || !System.Text.RegularExpressions.Regex.IsMatch(binding.Sha256 ?? "", "^[0-9a-f]{64}$"))
+            throw new IOException("Invalid reviewed source image identity.");
+        if (binding.SnapshotPath != null)
+        {
+            if (!binding.HasValidSnapshot())
+                throw new IOException("Source image changed after review; inspect and confirm again.");
+            ValidateSelection(binding.SnapshotPath);
+            return;
+        }
+        var path = InputDiscovery.SafePath(binding.Path);
+        ValidateSelection(path);
+        var file = new FileInfo(path);
+        if (!file.Exists || file.Length != binding.Length || file.LastWriteTimeUtc.Ticks != binding.LastWriteUtcTicks)
+            throw new IOException("Source image changed after review; inspect and confirm again.");
+    }
+
+    internal static async Task<ReviewedSourceBinding> StageReviewedSourceAsync(string input, bool prepared, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var safePath = InputDiscovery.SafePath(input);
+        if (prepared)
+        {
+            using var image = new PreparedDiskImage(safePath);
+            if (image.Layout.Size != InstallationController.Capacity)
+                throw new IOException("演练需要本工具生成的 80 GiB 预部署镜像。");
+        }
+        else ValidateSelection(safePath);
+        var before = new FileInfo(safePath);
+        if (!before.Exists || before.Length <= 0)
+            throw new IOException("The selected image changed during verification.");
+        Directory.CreateDirectory(InstallationController.Work);
+        var stageDir = System.IO.Path.Combine(InstallationController.Work, ".source-stage-" + Guid.NewGuid().ToString("N"));
+        MediaSource.Ordinary(stageDir, InstallationController.Work, false);
+        Directory.CreateDirectory(stageDir);
+        string? stagedPath = null;
+        try
+        {
+            using var snapshot = await SnapshotAsync(before.FullName, stageDir, token);
+            stagedPath = snapshot.Path;
+            var after = new FileInfo(safePath);
+            if (!after.Exists || after.Length != before.Length || after.LastWriteTimeUtc.Ticks != before.LastWriteTimeUtc.Ticks)
+                throw new IOException("The selected image changed during verification.");
+            var snapInfo = new FileInfo(snapshot.Path);
+            return new(before.FullName, snapshot.Sha256, before.Length, before.LastWriteTimeUtc.Ticks, snapInfo.FullName, snapInfo.LastWriteTimeUtc.Ticks);
+        }
+        catch
+        {
+            if (stagedPath != null) OfficialSystem.CleanupStagedSnapshot(stagedPath);
+            else OfficialSystem.CleanupEmptyStageDirectory(stageDir);
+            throw;
+        }
+    }
+
+    internal static async Task<SourceSnapshot> SnapshotAsync(string input, string directory, CancellationToken token, ReviewedSourceBinding? reviewed = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (reviewed != null)
+        {
+            ValidateReviewedBinding(reviewed);
+            if (reviewed.SnapshotPath != null)
+            {
+                Directory.CreateDirectory(directory);
+                var fullSnap = System.IO.Path.GetFullPath(reviewed.SnapshotPath);
+                var fullDir = System.IO.Path.GetFullPath(directory);
+                if (string.Equals(System.IO.Path.GetDirectoryName(fullSnap), fullDir, StringComparison.OrdinalIgnoreCase))
+                    return await SourceSnapshot.VerifyAsync(fullSnap, reviewed.Length, reviewed.Sha256, token);
+                var destination = System.IO.Path.Combine(fullDir, System.IO.Path.GetFileName(fullSnap));
+                MediaSource.Ordinary(destination, InstallationController.Work, false);
+                if (string.Equals(System.IO.Path.GetPathRoot(fullSnap), System.IO.Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase))
+                {
+                    return await SourceSnapshot.MoveVerifiedAsync(fullSnap, destination, reviewed.Length, reviewed.Sha256, token);
+                }
+                var copyBinding = new ReviewedSourceBinding(fullSnap, reviewed.Sha256, reviewed.Length, reviewed.SnapshotLastWriteUtcTicks!.Value);
+                var copied = await SnapshotAsync(fullSnap, fullDir, token, copyBinding);
+                OfficialSystem.CleanupStagedSnapshot(fullSnap);
+                return copied;
+            }
+        }
         var suffix = input.EndsWith(".img.bz2", StringComparison.OrdinalIgnoreCase) ? ".img.bz2" : input.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? ".img.zip" : ".img";
         Directory.CreateDirectory(directory);
         var output = System.IO.Path.Combine(directory, "source-" + Guid.NewGuid().ToString("N") + suffix);
@@ -56,6 +133,8 @@ internal static class BoilerImage
         // Copy and hash the same held handle. A parent junction may be rebound
         // while that handle is open, so never reopen the input by path afterward.
         using var source = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, false);
+        if (reviewed != null && source.Length != reviewed.Length)
+            throw new IOException("Source image changed after review; inspect and confirm again.");
         var allocated = suffix == ".img" ? RawImageStaging.SparseDataUpperBound(source, token) : null;
         var owned = false;
         try
@@ -77,7 +156,15 @@ internal static class BoilerImage
             target.SetLength(target.Position);
             await target.FlushAsync(token);
             if (target.Length != source.Length) throw new IOException("Source size changed during snapshot.");
-            return (output, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+            var computed = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            if (reviewed != null)
+            {
+                var stamp = new FileInfo(reviewed.Path);
+                if (!stamp.Exists || stamp.Length != reviewed.Length || stamp.LastWriteTimeUtc.Ticks != reviewed.LastWriteUtcTicks
+                    || computed != reviewed.Sha256)
+                    throw new IOException("Source image changed after review; inspect and confirm again.");
+            }
+            return new SourceSnapshot(output, computed);
         }
         catch { if (owned) ImageImportStreams.RemoveOwned(output); throw; }
     }

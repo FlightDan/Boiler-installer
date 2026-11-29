@@ -35,7 +35,9 @@ internal static class SystemSourceCardChecks
                 w = new MainWindow(true) { Width = 1280, Height = 900, WindowState = WindowState.Normal, ShowActivated = false, DeviceIndexLoaderForChecks = _ => Task.FromResult(BoilerDeviceChecks.IndexResponse()) };
                 ((PartitionPicker)w.FindName("PartitionSelector")).AutomaticReadEnabled = false;
                 w.Show(); w.BoilerModeForChecks("custom"); Call(w, "ChooseGenericInstallation");
-                ((RadioButton)w.FindName("ExternalTarget")).IsChecked = true;
+                var partitionPicker = (PartitionPicker)w.FindName("PartitionSelector");
+                partitionPicker.LoadSnapshot(PartitionPickerChecks.ExampleWithExternalDisk(), true);
+                partitionPicker.Disks.SelectedIndex = 1;
                 var image = (TextBox)w.FindName("ImagePath"); image.Clear();
                 var panel = Field<OfficialDownloadPanel>(w, "officialDownloadPanel"); Field<TextBox>(panel, "localPath").Clear();
                 var a = (SystemSourceCard)w.FindName("RecoverySourceCard"); var b = (SystemSourceCard)w.FindName("UpgradeSourceCard");

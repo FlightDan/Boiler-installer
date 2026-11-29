@@ -1,10 +1,9 @@
 """Verify the independently pinned X2 fixed-EFI provider code closure."""
-import json
 import importlib.util
 import sys
 from pathlib import Path
 if __package__:
-    from .oxp3_efi_provider import _recovery_lock, _verify
+    from .oxp3_efi_provider import _read_lock, _recovery_lock, _verify
 else:
     # The model adapter loads this module by filename, without adding the
     # components directory to its import search path.
@@ -14,6 +13,7 @@ else:
     spec.loader.exec_module(common)
     _verify = common._verify
     _recovery_lock = common._recovery_lock
+    _read_lock = common._read_lock
 
 
 def lock_for(manifest, lock_file):
@@ -21,7 +21,8 @@ def lock_for(manifest, lock_file):
     if lock_file.name == 'x2_efi_provider.lock.json':
         candidate = lock_file.with_name('x2_efi_provider.hdr1100.lock.json')
         if candidate.is_file() and not candidate.is_symlink():
-            expected = json.loads(candidate.read_bytes())['provenance']['hdr_overlay_sha256']
+            candidate_lock, _, _ = _read_lock(candidate)
+            expected = candidate_lock['provenance']['hdr_overlay_sha256']
             overlay = (manifest.get('source', {}).get('hdr_overlay_sha256')
                        or manifest.get('hdr_overlay_sha256'))
             if overlay == expected:
@@ -46,7 +47,7 @@ def verify(package, lock_file):
         raise ValueError('Fixed X2 provider requires the X2 package contract')
     lock_file = lock_for(manifest, lock_file)
     result = _verify(package, lock_file, 'FixedX2EfiProviderSourceLock')
-    names = {row['path'] for row in json.loads(Path(lock_file).read_bytes())['files']}
+    _, _, names = _read_lock(lock_file)
     directory = package/'payload/legacy/maintenance/app/oxp3_maintenance'
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError('Unsafe X2 maintenance import directory')

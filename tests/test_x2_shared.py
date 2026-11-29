@@ -499,6 +499,38 @@ class CandidateLifecycle(CandidateFixture):
             builder.build(isolated,self.work/'rejected-build')
         self.assertFalse((self.work/'rejected-build').exists())
 
+    def test_component_baseline_aligns_with_protocol_os_builds_and_multi_kernel_subset(self):
+        from protocol.manifest import compatible, validate_manifest
+
+        part = dict(
+            copy.deepcopy(self.part),
+            compatibility={
+                'architectures': ['x86_64'],
+                'os_ids': ['steamos'],
+                'os_versions': ['3.10'],
+                'os_builds': [shared.DEFAULT_STEAMOS_BUILD],
+                'kernels': [shared.GAMESCOPE_KERNEL, '7.2.4-valve2-extra'],
+            },
+        )
+        validate_manifest(part)
+        subset_env = {
+            'architecture': 'x86_64',
+            'os_id': 'steamos',
+            'os_version': '3.10',
+            'os_build': shared.DEFAULT_STEAMOS_BUILD,
+            'kernels': [shared.GAMESCOPE_KERNEL],
+        }
+        self.assertTrue(compatible(part, subset_env))
+        self.assertTrue(shared._matches_component_baseline(subset_env, part))
+
+        wrong_build_env = dict(subset_env, os_build='20261201.9999')
+        self.assertFalse(compatible(part, wrong_build_env))
+        self.assertFalse(shared._matches_component_baseline(wrong_build_env, part))
+
+        extra_kernel_env = dict(subset_env, kernels=[shared.GAMESCOPE_KERNEL, '7.2.4-unaccepted'])
+        self.assertFalse(compatible(part, extra_kernel_env))
+        self.assertFalse(shared._matches_component_baseline(extra_kernel_env, part))
+
 
 class SlotSwitchLifecycle(CandidateFixture):
     def setUp(self):

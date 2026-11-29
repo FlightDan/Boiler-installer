@@ -19,7 +19,7 @@ function Invoke-SteamOSRestart($Name, $Expected, $Read, $Write, $Confirm, $Resta
         return
     }
     $target = & $Read $Name
-    if ($null -eq $target -or [Convert]::ToBase64String($target.Data) -cne $Expected) {
+    if ($null -eq $target -or $target.Attributes -ne [uint32]7 -or [Convert]::ToBase64String($target.Data) -cne $Expected) {
         throw 'SteamOS boot entry is missing or changed. Reinstall the desktop script with the installer.'
     }
     if (!(& $Confirm $false)) { return }

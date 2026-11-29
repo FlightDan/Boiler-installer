@@ -40,12 +40,21 @@ internal static class ComponentOutcomeChecks
             }
             if (preset.KdeLanguage != "system")
             {
+                JsonElement SeedRow(string slot, string seed) => JsonSerializer.SerializeToElement(new {
+                    slot, id = "core:system-presets", status = "files_installed",
+                    language = preset.KdeLanguage, steam_language_seed = seed });
+                var preparedA = SeedRow("A", "prepared");
+                ComponentOutcome.Validate([preparedA, SeedRow("B", "prepared")], preset);
+                ComponentOutcome.Validate([SeedRow("A", "unsupported"), SeedRow("B", "unsupported")], preset);
                 var english = new[] { PresetRow("A", "en_US"), PresetRow("B", "en_US") };
                 ComponentOutcome.Validate(english, preset with { AutomaticSystemLanguage = true });
                 foreach (var (invalid, selection) in new[] {
                     (english, preset),
                     (new[] { presetRows[0], english[1] }, preset with { AutomaticSystemLanguage = true }),
-                    (new[] { presetRows[0], Row("B", "core:system-presets") }, preset) })
+                    (new[] { presetRows[0], Row("B", "core:system-presets") }, preset),
+                    (new[] { preparedA, presetRows[1] }, preset),
+                    (new[] { preparedA, SeedRow("B", "unsupported") }, preset),
+                    (new[] { SeedRow("A", "invalid"), SeedRow("B", "invalid") }, preset) })
                 {
                     try { ComponentOutcome.Validate(invalid, selection); }
                     catch (IOException) { continue; }

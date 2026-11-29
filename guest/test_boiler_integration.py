@@ -4,10 +4,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 sys.path.insert(0, '/mnt/payload/components')
 sys.path.insert(0, '/mnt/payload')
 from integration import stage
-from plugin_installer import PluginInstaller
+from plugin_installer import PluginInstaller, prepare_decky_home, verify_decky_home
 from maintenance import Engine
 
 
@@ -25,6 +26,82 @@ class OfflineIntegrationChecks(unittest.TestCase):
 
     def tearDown(self):
         if hasattr(self, 'temporary'): self.temporary.cleanup()
+
+    def test_decky_home_writable_after_fresh_install_and_retry(self):
+        # Use non-default account IDs so a hard-coded 1000 cannot pass.
+        (self.root / 'etc/passwd').write_text('deck:x:1234:2345:deck:/home/deck:/bin/bash\n')
+        deck = self.root / 'home/deck'
+        deck.rmdir()
+        prepare_decky_home(self.root)
+        homebrew = deck / 'homebrew'
+        for path in (deck, homebrew):
+            self.assertEqual((1234, 2345), (path.stat().st_uid, path.stat().st_gid))
+        # Reproduce the old CSS Loader layout and retain an unrelated root file.
+        os.chown(homebrew, 0, 0)
+        themes = homebrew / 'themes'
+        themes.mkdir()
+        os.chown(themes, 1234, 2345)
+        retained = homebrew / 'managed-file'
+        retained.touch(mode=0o600)
+        with self.assertRaisesRegex(RuntimeError, 'Deck cannot write'):
+            verify_decky_home(self.root)
+        prepare_decky_home(self.root)
+        prepare_decky_home(self.root)
+        verify_decky_home(self.root)
+        self.assertEqual((0, 0), (retained.stat().st_uid, retained.stat().st_gid))
+        self.assertEqual((1234, 2345), (homebrew.stat().st_uid, homebrew.stat().st_gid))
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.chroot(self.root)
+                os.chdir('/')
+                os.setgroups([])
+                os.setgid(2345)
+                os.setuid(1234)
+                Path('/home/deck/homebrew/services').mkdir()
+            except OSError:
+                os._exit(1)
+            os._exit(0)
+        self.assertEqual(0, os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+
+    def test_decky_home_refuses_link_and_foreign_owner(self):
+        homebrew = self.root / 'home/deck/homebrew'
+        other = self.root / 'outside'
+        other.mkdir()
+        homebrew.symlink_to(other)
+        with self.assertRaises(OSError):
+            prepare_decky_home(self.root)
+        self.assertEqual(0, other.stat().st_uid)
+        homebrew.unlink()
+        homebrew.mkdir()
+        os.chown(homebrew, 1234, 2345)
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected owner'):
+            prepare_decky_home(self.root)
+        self.assertEqual(1234, homebrew.stat().st_uid)
+
+    def test_model_hook_sees_writable_home_before_creating_themes(self):
+        (self.root / 'etc/os-release').write_text('ID=steamos\nVERSION_ID=3.10\nBUILD_ID=20260924.1000\n')
+        component = dict(id='oxp3:legacy-adaptation')
+        options = dict(schema=1, repairs=[], plugins=[], device_package='oxp3',
+                       device_manifest_sha256='a'*64, device_trust='developer-session',
+                       device_components=[component['id']])
+        descriptor = dict(device_warnings=[], prepare_decky_home=True)
+        homebrew = self.root / 'home/deck/homebrew'
+        def install_themes(*args, **kwargs):
+            self.assertEqual(1000, homebrew.stat().st_uid)
+            themes = homebrew / 'themes'
+            themes.mkdir(exist_ok=True)
+            os.chown(themes, 1000, 1000)
+            return 'fixture-operation'
+        engine = mock.Mock()
+        engine.apply.side_effect = install_themes
+        with mock.patch('integration.device_plan', return_value=(self.root, [component], {}, descriptor)), \
+             mock.patch('integration.load_manifest', return_value={}), \
+             mock.patch('integration.maintenance_api', return_value=lambda *args: engine):
+            for slot in ('A', 'B'):
+                result = stage(self.root, self.root, options, slot)
+                self.assertEqual('files_installed', result['components'][component['id']]['status'])
+                verify_decky_home(self.root)
 
     def test_decky_offline_ownership_repeat_and_restore(self):
         options = dict(schema=1, repairs=[], plugins=['core:decky'])
@@ -438,6 +515,16 @@ class OfflineIntegrationChecks(unittest.TestCase):
         import system_presets
         plasma = self.root / 'usr/bin/plasmashell'
         plasma.parent.mkdir(parents=True); plasma.write_bytes(b'fixture'); plasma.chmod(0o755)
+        unit = self.root / 'usr/lib/systemd/user/steam-launcher.service'
+        unit.parent.mkdir(parents=True)
+        unit.write_text('[Service]\nExecStart=/usr/lib/steamos/steam-launcher\n')
+        launcher = self.root / system_presets.STEAM_SESSION_LAUNCHER
+        launcher.parent.mkdir(parents=True); launcher.write_bytes(b'#!/bin/sh\nexec steam "$@"\n'); launcher.chmod(0o755)
+        wrapper = self.root / 'usr/bin/steam'
+        wrapper.write_bytes(b'#!/bin/sh\n$HOME/.steam/registry.vdf\n$HOME/.local/share/steam_registry_oobe.vdf\n')
+        wrapper.chmod(0o755)
+        registry = self.root / 'home/deck/.steam/registry.vdf'
+        registry.parent.mkdir(); registry.write_bytes(b'user-selected Steam language')
         for index, category in enumerate(system_presets.LOCALE_CATEGORIES):
             path = self.root / 'usr/lib/locale/en_US.utf8' / category
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -449,10 +536,16 @@ class OfflineIntegrationChecks(unittest.TestCase):
                 self.assertEqual('ja_JP', result['options']['kde_language'])
                 installed = result['components'][system_presets.IDENTITY]
                 self.assertEqual('en_US', installed['language'])
+                self.assertEqual('prepared', installed['steam_language_seed'])
+                system_presets.verify_steam_seed(self.root, 'en_US', installed['steam_language_seed'])
+                self.assertIn(b'"language" "english"', (self.root / system_presets.STEAM_SCRIPT).read_bytes())
                 self.assertEqual('en_US', system_presets.verify(self.root, options, Engine(self.root, read_only=True)))
                 Engine(self.root).restore(installed['operation']['transaction'])
                 self.assertFalse((self.root / 'etc/locale.conf').exists())
                 self.assertFalse((self.root / 'etc/xdg/plasma-localerc').exists())
+                self.assertFalse((self.root / system_presets.STEAM_SCRIPT).exists())
+                self.assertFalse((self.root / system_presets.STEAM_DROPIN).exists())
+                self.assertEqual(b'user-selected Steam language', registry.read_bytes())
 
     def test_presets_interoperate_with_maintenance_and_refuse_modified_shadow(self):
         import system_presets

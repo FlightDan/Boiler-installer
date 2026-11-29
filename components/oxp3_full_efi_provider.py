@@ -1,16 +1,16 @@
 """Verify the full OXP3 provider against its own reviewed code closure."""
 import importlib.util
-import json
 import sys
 from pathlib import Path
 
 if __package__:
-    from .oxp3_efi_provider import _recovery_lock, _verify
+    from .oxp3_efi_provider import _read_lock, _recovery_lock, _verify
 else:
     spec=importlib.util.spec_from_file_location('boiler_fixed_efi_provider_common',Path(__file__).with_name('oxp3_efi_provider.py'))
     common=importlib.util.module_from_spec(spec);spec.loader.exec_module(common)
     _verify=common._verify
     _recovery_lock=common._recovery_lock
+    _read_lock=common._read_lock
 
 
 def lock_for(manifest, lock_file):
@@ -29,7 +29,7 @@ def verify(package,lock_file):
         raise ValueError('Fixed full OXP3 provider requires the OXP3 package contract')
     lock_file=lock_for(manifest,lock_file)
     result=_verify(package,lock_file,'FixedFullOxp3EfiProviderSourceLock')
-    names={row['path'] for row in json.loads(Path(lock_file).read_bytes())['files']}
+    _, _, names = _read_lock(lock_file)
     directory=package/'payload/legacy/maintenance/app/oxp3_maintenance'
     if directory.is_symlink() or not directory.is_dir(): raise ValueError('Unsafe OXP3 maintenance import directory')
     for path in directory.rglob('*'):

@@ -23,7 +23,7 @@
   "05   完成": "05   Result",
   "开发预览 · 虚拟盘演练": "Development preview · virtual disk trial",
   "高级工具 ↗": "Advanced tools ↗",
-  "SteamOS，装在你选择的位置": "SteamOS, where you want it",
+  "在你选择的位置安装 SteamOS": "SteamOS, where you want it",
   "保留 Windows 双系统，或把完整系统装进外部设备。": "Keep Windows for dual boot, or install a complete system on an external device.",
   "当前使用独立虚拟盘演练。掌机的实际磁盘安装将在实机验收阶段开放。": "This build uses independent virtual disks. Physical handheld installation will be enabled after hardware acceptance.",
   "内置硬盘 · 与 Windows 共存": "Internal drive · alongside Windows",

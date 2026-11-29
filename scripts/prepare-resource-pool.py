@@ -25,7 +25,7 @@ CODE = ['scripts/prepare-resource-pool.py', 'scripts/rebuild-xevma.py', 'protoco
         'model_context.py', 'assemble_source_pool.py', 'build_wifi_pool.py', 'merge_firmware_resource_pool.py', 'xevma_proof.py'))]
 CODE += ['scripts/prepare-cpu-resource.py','scripts/resources/merge_cpu_resource_pool.py','protocol/cpu_contract.py',
     'maintenance/cpu_resources.py','maintenance/engine.py','maintenance/resource_runtime.py']
-CODE += ['scripts/resources/hdr_game.py','scripts/resources/merge_hdr_resource_pool.py','protocol/hdr_contract.py',
+CODE += ['scripts/resources/hdr_game.py','scripts/resources/merge_hdr_resource_pool.py','protocol/hdr_contract.py','components/hdr-contract.lock.json',
     'maintenance/hdr_resources.py','maintenance/resource_entrypoints.py','maintenance/resource_cli.py',
     'protocol/resource_selection.py','guest/resource_coordinator.py','guest/resource_results.py','scripts/resources/model_source.py']
 CODE += ['adaptations/common/xevma/kmod_transform.py']

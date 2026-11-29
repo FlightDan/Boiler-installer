@@ -200,7 +200,7 @@ public partial class MainWindow
     private bool fingerprintTargetReviewed;
     private FingerprintTarget? FingerprintTargetForSelection(PartitionSelection? selection)
     {
-        if (!physicalInstallation || selection == null || selection.Example || fingerprintModel is not ("device:oxp3" or "device:x2-mini")) return null;
+        if (!physicalInstallation || selection == null || selection.Example || string.IsNullOrEmpty(fingerprintModel)) return null;
         try
         {
             var target = selection.Target();
@@ -246,7 +246,7 @@ public partial class MainWindow
     {
         if (CurrentFingerprintTarget() is FingerprintTarget target) fingerprintPreferences[target] = box.IsChecked == true;
         else if (CandidateFingerprintTarget() is FingerprintTarget candidate) candidateFingerprintPreferences[candidate] = box.IsChecked == true;
-        else if (!fingerprintTargetReviewed && fingerprintModel is "device:oxp3" or "device:x2-mini")
+        else if (!fingerprintTargetReviewed && !string.IsNullOrEmpty(fingerprintModel))
             pendingFingerprintPreferences[fingerprintModel] = box.IsChecked == true;
     }
     private void SyncFingerprintSelection()

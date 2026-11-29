@@ -11,7 +11,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from protocol.model_catalog import REPOSITORY, SOURCE_SUBTREE, MAX_CATALOG_BYTES, CATALOG_SOURCE, document, catalog_records, guide_model, source_member
+from protocol.model_catalog import catalog_members, verify_adaptation_catalog
+from protocol import adaptation_catalog as adaptation
 from protocol.manifest import confined, relative_path
+from protocol.resource_pool import decoder
+from scripts.trusted_git import read_commit_blobs, resolve_git_executable
 
 
 def _adaptations_root(output, adaptations):
@@ -29,7 +33,7 @@ def prepare(checkout, commit, output, *, source_subtree=SOURCE_SUBTREE, adaptati
     if output.exists():
         raise ValueError('Use a fresh catalog snapshot directory')
     if source_subtree != SOURCE_SUBTREE: raise ValueError('Canonical catalog must use repository root')
-    git_exe = os.environ.get('BOILER_GIT_EXE', 'git')
+    git_exe = resolve_git_executable()
     def git(*args):
         return subprocess.check_output([git_exe, '-C', str(checkout), *args], stderr=subprocess.PIPE)
     if git('remote', 'get-url', 'origin').decode().strip() not in (
@@ -40,12 +44,24 @@ def prepare(checkout, commit, output, *, source_subtree=SOURCE_SUBTREE, adaptati
     catalog_data = git('show', commit+':'+source_member(source, 'adaptations.json'))
     catalog = document(catalog_data)
     records=catalog_records(catalog)
+    roots = set(git('ls-tree', '--name-only', commit, '--', adaptation.INDEX, adaptation.DEVICES).decode().splitlines())
     contents = {'adaptations.json': catalog_data}
-    for row in records:
-        path=row['manifest']
-        data = git('show', commit+':'+source_member(source, path))
-        guide_model(document(data),path,source,row)
-        contents[path] = data
+    version = 1
+    if roots:
+        if roots != {adaptation.INDEX, adaptation.DEVICES}:
+            raise ValueError('The component catalog and device registry are required together')
+        metadata = read_commit_blobs(checkout, commit, sorted(roots), git_exe=git_exe)
+        names = catalog_members(metadata[adaptation.INDEX], metadata[adaptation.DEVICES], records)
+        contents.update(metadata)
+        contents.update(read_commit_blobs(checkout, commit, sorted(names - contents.keys()), git_exe=git_exe))
+        verify_adaptation_catalog(contents, decoder(ROOT / CATALOG_SOURCE), source)
+        version = 2
+    else:
+        for row in records:
+            path=row['manifest']
+            data = git('show', commit+':'+source_member(source, path))
+            guide_model(document(data),path,source,row)
+            contents[path] = data
     if sum(len(data) for data in contents.values())>MAX_CATALOG_BYTES:
         raise ValueError('Model catalog snapshot exceeds size limit')
     inventory = [dict(path=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
@@ -61,7 +77,7 @@ def prepare(checkout, commit, output, *, source_subtree=SOURCE_SUBTREE, adaptati
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
     output.mkdir(parents=True, exist_ok=True)
-    lock = dict(schema_version=1, kind='ModelCatalogLock', source=source, files=inventory)
+    lock = dict(schema_version=version, kind='ModelCatalogLock', source=source, files=inventory)
     (output/'lock.json').write_text(json.dumps(lock, indent=2)+'\n', encoding='utf-8', newline='\n')
     return lock
 

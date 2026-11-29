@@ -92,10 +92,27 @@ def _project(root=ROOT):
     for old in (root/'brands').glob('*/*/*.toon'):
         if old.name == old.parent.name + '.toon':
             raise ValueError('Obsolete model TOON duplicates authority: ' + old.relative_to(root).as_posix())
-    for path in sorted((root / 'devices').glob('*/*.toon')):
-        if not re.fullmatch(r'[a-z][a-z0-9-]*', path.parent.name) or not re.fullmatch(r'[a-z][a-z0-9-]*\.toon', path.name):
-            raise ValueError('Invalid model TOON path: ' + str(path))
+    registry = json.loads((root/'device.json').read_text(encoding='utf-8'))
+    if (set(registry) != {'schema_version', 'kind', 'devices'} or type(registry['schema_version']) is not int
+            or registry['schema_version'] != 1 or registry['kind'] != 'BoilerDeviceRegistry'
+            or not isinstance(registry['devices'], list)):
+        raise ValueError('Invalid device registry')
+    registry_ids, registry_paths = set(), set()
+    for row in registry['devices']:
+        if (not isinstance(row, dict) or set(row) != {'id', 'source'}
+                or not isinstance(row['id'], str) or not isinstance(row['source'], str)
+                or not re.fullmatch(r'devices/[a-z][a-z0-9-]*/[a-z][a-z0-9-]*\.toon', row['source'])):
+            raise ValueError('Invalid device registry row')
+        path = adaptations.local(root, row['source'])
+        expected_id = 'device:' + path.parent.name + '-' + path.stem
+        if row['id'] != expected_id or row['id'] in registry_ids or row['source'].casefold() in registry_paths or not path.is_file():
+            raise ValueError('Invalid, duplicate or missing device registry entry: ' + row['source'])
+        registry_ids.add(row['id']); registry_paths.add(row['source'].casefold())
         sources.append(path)
+    sources.sort()
+    actual = {p.relative_to(root).as_posix().casefold() for p in (root/'devices').glob('*/*.toon')}
+    if actual != registry_paths:
+        raise ValueError('Unregistered or missing model TOON: ' + str(sorted(actual ^ registry_paths)))
     if not sources:
         raise ValueError('No model TOON sources found')
     for path in sources:

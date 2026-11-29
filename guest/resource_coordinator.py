@@ -204,7 +204,7 @@ def _execute(payload, options, *, readonly, authorize, development_session, entr
         authorization.revalidate(DISK, copy.deepcopy(reviewed), copy.deepcopy(table))
 
         def session(mounts, read_only):
-            from integration import release, install_plan
+            from integration import installation_environment, install_plan, release
             slots = {}
             for slot, root in mounts.roots.items():
                 source = release(root)
@@ -212,9 +212,7 @@ def _execute(payload, options, *, readonly, authorize, development_session, entr
                 if entry:
                     templates[slot] = install_plan(generic, source, slot)
                     templates[slot]['maintenance']['version'] = core['version']
-                environment = dict(architecture='x86_64', os_id=source['ID'],
-                                   os_version=source['VERSION_ID'], kernels=source['KERNELS'])
-                slots[slot] = dict(root=root, environment=environment, hardware=copy.deepcopy(facts),
+                slots[slot] = dict(root=root, environment=installation_environment(source), hardware=copy.deepcopy(facts),
                                    opt_offload=mounts.opt_offload[slot])
             if not readonly:
                 hdr_preflight(authorization.pool, original_references, reviewed['components'], slots)

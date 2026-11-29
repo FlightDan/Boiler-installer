@@ -82,10 +82,16 @@ def main(argv=None):
     ssd_actions.add_parser('inspect')
     command=ssd_actions.add_parser('plan'); command.add_argument('action',choices=('apply','verify','restore','recover'))
     command=ssd_actions.add_parser('execute'); command.add_argument('plan'); command.add_argument('--reviewed-sha256',required=True)
+    commands.add_parser('repair-homebrew', help='Repair existing SteamOS 3.10 homebrew directory ownership')
     from . import resource_cli
     resource_cli.add_parser(commands)
     args=parser.parse_args(argv)
     try:
+        if args.command == 'repair-homebrew':
+            if args.root != '/' or args.state_dir is not None:
+                raise RuntimeError('Homebrew repair applies only to the active system')
+            from .homebrew_repair import repair
+            print(json.dumps({'ok': True, 'result': repair()})); return 0
         if args.command=='resources':
             result=resource_cli.dispatch(args)
             print(json.dumps({'ok':True,'result':result})); return 0

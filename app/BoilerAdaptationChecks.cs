@@ -174,9 +174,9 @@ internal static class BoilerAdaptationChecks
                     window.PreviewStep(1); await Flush(window);
                     Require(((Border)window.FindName("SidebarPanel")).IsVisible
                         && !((Button)window.FindName("AdaptationTab")).IsVisible
-                        && ((TextBlock)window.FindName("NavSource")).Text.StartsWith("01")
-                        && ((TextBlock)window.FindName("NavContent")).Text.StartsWith("02")
-                        && ((TextBlock)window.FindName("NavResult")).Text.StartsWith("07"),
+                        && new[] { "Source", "Target", "Content", "Boot", "Review", "Progress", "Result" }
+                            .Select(name => ((TextBlock)window.FindName(name + "StepNumber")).Text)
+                            .SequenceEqual(new[] { "01", "02", "03", "04", "05", "06", "07" }),
                         language + "-second-layer-starts-at-system-source-and-has-seven-steps-" + size.Width);
                     await Capture((FrameworkElement)window.Content, Path.Combine(directory, language + "-layer-two-source-" + size.Width + ".png"), captures, captureErrors);
                     window.PreviewStep(MainWindow.AdaptationStep); await Flush(window);
@@ -188,6 +188,8 @@ internal static class BoilerAdaptationChecks
                 var source = Path.Combine(directory, language + "-recovery.img");
                 await File.WriteAllBytesAsync(source, RecoveryImageChecks.Fixture());
                 BindSourceFixture(window, source);
+                ((Button)window.FindName("NextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
+                Require(Field<int>(window, "step") == 0, language + "-source-next-goes-to-destination");
                 ((Button)window.FindName("NextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
                 BoilerCustomBuildChecks.Options(window, expandSettings: true); await Flush(window);
                 Require(options.IsVisible && options.RepairsExpander.IsVisible, language + "-generic-card-opens-wireless-and-common-options");
@@ -210,7 +212,9 @@ internal static class BoilerAdaptationChecks
                 window.PreviewStep(2); await Flush(window);
                 options.OptionBoxes["wifi:intel"].IsChecked = true; options.OptionBoxes["bluetooth:realtek"].IsChecked = true;
                 ((Button)window.FindName("BackButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
-                Require(Field<int>(window, "step") == 1, language + "-options-back-returns-to-source");
+                Require(Field<int>(window, "step") == 0, language + "-options-back-returns-to-destination");
+                ((Button)window.FindName("BackButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
+                Require(Field<int>(window, "step") == 1, language + "-destination-back-returns-to-source");
                 ((Button)window.FindName("BackButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
                 Require(choices.IsVisible && !((Border)window.FindName("SidebarPanel")).IsVisible
                     && Field<string>(window, "adaptationBranch") == "generic", language + "-source-back-returns-to-first-layer-with-generic-selection");
@@ -264,6 +268,7 @@ internal static class BoilerAdaptationChecks
                     language + "-first-layer-package-continue-preserves-selection-and-opens-second-layer");
                 Call(window, "ContinueAfterDeviceSelection"); await Flush(window);
                 BindSourceFixture(window, source);
+                ((Button)window.FindName("NextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
                 ((Button)window.FindName("NextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Flush(window);
                 BoilerCustomBuildChecks.Options(window, expandSettings: true); await Flush(window);
                 Require(options.IsVisible && !options.RepairsExpander.IsVisible && !preview.IsVisible, language + "-package-options-replace-generic-wireless");
@@ -344,6 +349,10 @@ internal static class BoilerAdaptationChecks
 
     private static void BindSourceFixture(MainWindow window, string source)
     {
+        var picker = (PartitionPicker)window.FindName("PartitionSelector");
+        picker.LoadSnapshot(PartitionInventory.ExampleJson, true);
+        picker.Partitions.SelectedItem = picker.Partitions.Items.Cast<PartitionRow>().First(r => r.Space != null);
+        picker.CapacityInput.Text = "128";
         ((CheckBox)window.FindName("UsePrepared")).IsChecked = false;
         ((CheckBox)window.FindName("Upgrade310")).IsChecked = false;
         ((TextBox)window.FindName("ImagePath")).Text = source;

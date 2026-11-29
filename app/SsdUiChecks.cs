@@ -18,8 +18,9 @@ internal static class SsdUiChecks
         object? Call(string name, params object?[] args) => type.GetMethod(name, flags)!.Invoke(window, args);
         T Field<T>(string name) => (T)type.GetField(name, flags)!.GetValue(window)!;
         void Require(bool value, string name) { if (!value) throw new IOException(name); }
-        bool HasSource(CheckBox box) => ((System.Collections.IEnumerable)Call("CustomBuildRows")!).Cast<object>()
-            .Any(row => ReferenceEquals(row.GetType().GetProperty("Source")!.GetValue(row), box));
+        bool HasSource(CheckBox box, string? category = null) => ((System.Collections.IEnumerable)Call("CustomBuildRows")!).Cast<object>()
+            .Any(row => ReferenceEquals(row.GetType().GetProperty("Source")!.GetValue(row), box)
+                && (category == null || Equals(row.GetType().GetProperty("Category")!.GetValue(row), category)));
         try
         {
             var route = Field<int[]>("boilerRoute");
@@ -53,7 +54,7 @@ internal static class SsdUiChecks
             Call("SyncSsdSelection");
             Require(fallback.IsChecked == true && section.Visibility == Visibility.Visible, "matching-target-defaults-on");
             Require(options.SsdOptions!.Visibility == Visibility.Collapsed, "fallback-source-hidden-in-settings");
-            Require(HasSource(fallback), "searchable-list-reuses-matching-fallback-source");
+            Require(HasSource(fallback, "hardware"), "other-hardware-reuses-matching-fallback-source");
             window.Show(); window.PreviewStep(2); window.UpdateLayout();
             var settings = Field<Expander>("customSettings");
             settings.IsExpanded = false; window.UpdateLayout();
@@ -97,7 +98,7 @@ internal static class SsdUiChecks
             Require(provider.IsChecked == false && fallback.IsChecked == false, "unchecked-preference-survives-provider-switch");
             provider.IsChecked = true; Call("RecordSsdPreference", provider); Call("SyncSsdSelection");
             Require(provider.IsChecked == true && fallback.IsChecked == false && provider.Parent == section && provider.Visibility == Visibility.Collapsed && options.SsdOptions!.Visibility == Visibility.Collapsed, "provider-takes-priority-in-custom-section");
-            Require(HasSource(provider) && !HasSource(fallback), "searchable-list-reuses-provider-without-fallback");
+            Require(HasSource(provider, "hardware") && !HasSource(fallback), "other-hardware-reuses-provider-without-fallback");
             window.UpdateLayout();
             Require(BoilerCustomBuildChecks.HasVisibleChoice(window, "device:gm7") && !provider.IsVisible
                 && !fallback.IsVisible, "expanded-settings-have-one-visible-provider-choice");

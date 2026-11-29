@@ -102,11 +102,12 @@ internal static class GraphicsOptionsChecks
                 window.PreviewStep(2);
                 var options = BoilerCustomBuildChecks.Options(window, expandSettings: true);
                 var tabs = (WrapPanel)typeof(MainWindow).GetField("customTabs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
-                var gpuTab = tabs.Children.OfType<Button>().Single(button => button.Content.ToString()!.StartsWith("GPU /", StringComparison.Ordinal));
+                var gpuTab = tabs.Children.OfType<Button>().Single(button => button.Content.ToString() == "GPU");
                 var cpuTab = tabs.Children.OfType<Button>().Single(button => button.Content.ToString() == "CPU");
                 cpuTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var rows = (StackPanel)typeof(MainWindow).GetField("customRows", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
-                var cpuIds = rows.Children.OfType<Border>().Select(border => ((StackPanel)border.Child).Children.OfType<CheckBox>().Single().Tag as string).ToHashSet();
+                var cpuIds = rows.Children.OfType<Border>().Select(border => ((StackPanel)border.Child).Children.OfType<Grid>().Single()
+                    .Children.OfType<CheckBox>().Single().Tag as string).ToHashSet();
                 Require(InstallerOptions.CpuComponents.Concat(InstallerOptions.CpuFrequencyComponents).All(cpuIds.Contains), language + "-cpu-tab-shows-four-options");
                 var apply = typeof(MainWindow).GetMethod("ApplyCustomBuildIds", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 apply.Invoke(window, ["microcode:intel\ncpufreq:intel"]);

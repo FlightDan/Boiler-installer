@@ -9,7 +9,20 @@ from pathlib import Path
 import stat
 import tempfile
 
-from .manifest import ProtocolError, relative_path, safe_extract_archive, validate_package, _filesystem_path, _publish_directory
+from .manifest import (
+    MAX_MANIFEST,
+    ProtocolError,
+    _cache_validated_package,
+    _decode_json,
+    _filesystem_path,
+    _publish_directory,
+    _validate_staged_package,
+    confined,
+    relative_path,
+    safe_extract_archive,
+    validate_manifest,
+    validate_package,
+)
 
 
 MAX_SCRIPT = 8 * 1024**2
@@ -42,26 +55,32 @@ def _regular_file(path):
         yield stream
 
 
-def _copy_file(source, destination, maximum):
+def _copy_file(source, destination, maximum, *, expected_size=None, expected_sha256=None, sync=False):
     with _regular_file(source) as stream, destination.open("xb") as target:
         size = os.fstat(stream.fileno()).st_size
         if size > maximum:
             raise ProtocolError("Local package input exceeds size limit")
+        if expected_size is not None and size != expected_size:
+            raise ProtocolError("File missing or size mismatch")
+        digest = hashlib.sha256() if expected_sha256 is not None else None
         copied = 0
         while block := stream.read(min(1024**2, maximum + 1 - copied)):
             copied += len(block)
             if copied > maximum:
                 raise ProtocolError("Local package input exceeds size limit")
+            if digest is not None:
+                digest.update(block)
             target.write(block)
         if copied != size:
             raise ProtocolError("Local package input changed while copying")
+        if digest is not None and digest.hexdigest() != expected_sha256:
+            raise ProtocolError("File hash mismatch")
         target.flush()
-        os.fsync(target.fileno())
+        if sync:
+            os.fsync(target.fileno())
 
 
-def _script_package(source, destination):
-    with _regular_file(source) as stream:
-        raw = stream.read(MAX_SCRIPT + 1)
+def _script_name(raw, fallback):
     if len(raw) > MAX_SCRIPT:
         raise ProtocolError("Script exceeds size limit")
     try:
@@ -86,9 +105,23 @@ def _script_package(source, destination):
                 headers[key] = line[len(prefix):].strip()
     if headers.get("boiler-script") != "1":
         raise ProtocolError(SCRIPT_HELP)
-    name = headers.get("boiler-name", source.stem)
+    name = headers.get("boiler-name", fallback)
     if not name or len(name) > 256 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name):
         raise ProtocolError("Invalid boiler-name declaration")
+    return name
+
+
+def _script_wrapper(phase):
+    return ("#!/bin/bash\nset -euo pipefail\n"
+            '[[ "$#" -eq 1 && "$1" = /* && -d "$1" ]] || { echo "Expected an absolute target root" >&2; exit 2; }\n'
+            'script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"\n'
+            'exec /bin/bash "$script_dir/device.sh" ' + phase + ' "$1"\n').encode("utf-8")
+
+
+def _script_package(source, destination):
+    with _regular_file(source) as stream:
+        raw = stream.read(MAX_SCRIPT + 1)
+    name = _script_name(raw, source.stem)
     digest = hashlib.sha256(raw).hexdigest()
     scripts = destination / "scripts"
     scripts.mkdir(parents=True)
@@ -97,11 +130,7 @@ def _script_package(source, destination):
     for phase in ("apply", "verify", "restore"):
         relative = "scripts/" + phase + ".sh"
         hooks[phase] = relative
-        wrapper = ("#!/bin/bash\nset -euo pipefail\n"
-                   '[[ "$#" -eq 1 && "$1" = /* && -d "$1" ]] || { echo "Expected an absolute target root" >&2; exit 2; }\n'
-                   'script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"\n'
-                   'exec /bin/bash "$script_dir/device.sh" ' + phase + ' "$1"\n')
-        (destination / relative).write_bytes(wrapper.encode("utf-8"))
+        (destination / relative).write_bytes(_script_wrapper(phase))
     inventory = []
     for file in sorted(scripts.iterdir()):
         data = file.read_bytes()
@@ -122,6 +151,7 @@ def _script_package(source, destination):
 
 def _copy_package(source, destination):
     total = count = 0
+    actual = set()
     for path in source.rglob("*"):
         if _link(path):
             raise ProtocolError("Package contains a link or junction")
@@ -134,20 +164,27 @@ def _copy_package(source, destination):
         total += info.st_size
         if count > 100000 or total > MAX_ARCHIVE:
             raise ProtocolError("Package inventory exceeds size limit")
-    manifest = validate_package(source, allow_unsigned=True)
-    # Authenticate copied bytes against the exact manifest observed at validation.
-    with _regular_file(source / "manifest.json") as stream:
-        raw = stream.read(MAX_SCRIPT + 1)
-    if len(raw) > MAX_SCRIPT:
+        actual.add(path.relative_to(source).as_posix())
+    manifest_file = source / "manifest.json"
+    if not manifest_file.is_file() or _link(manifest_file):
+        raise ProtocolError("File missing or size mismatch")
+    with _regular_file(manifest_file) as stream:
+        raw = stream.read(min(MAX_SCRIPT, MAX_MANIFEST) + 1)
+    if len(raw) > min(MAX_SCRIPT, MAX_MANIFEST):
         raise ProtocolError("Manifest exceeds size limit")
+    expected = hashlib.sha256(raw).hexdigest()
+    parsed = validate_manifest(_decode_json(raw), "DevicePackage")
+    inventory = {relative_path(entry["path"]): entry for entry in parsed.get("files", [])}
+    if actual != {"manifest.json", *inventory}:
+        raise ProtocolError("Package inventory does not match directory")
     destination.mkdir()
-    for entry in manifest["files"]:
-        name = relative_path(entry["path"])
-        target = destination / name
+    for name, entry in inventory.items():
+        target = confined(destination, name)
         target.parent.mkdir(parents=True, exist_ok=True)
-        _copy_file(source / name, target, entry["size"])
+        _copy_file(confined(source, name), target, entry["size"])
     (destination / "manifest.json").write_bytes(raw)
-    return hashlib.sha256(raw).hexdigest()
+    manifest = validate_package(destination, expected_manifest_sha256=expected)
+    return expected, manifest
 
 
 def import_local(source, destination, *, developer=False):
@@ -173,24 +210,34 @@ def import_local(source, destination, *, developer=False):
         ready = temporary / "verified"
         if source.is_dir():
             kind = "directory"
-            expected = _copy_package(source, ready)
+            expected, manifest = _copy_package(source, ready)
         elif source.suffix.lower() == ".sh":
             kind = "script"
             _script_package(source, ready)
-            expected = hashlib.sha256((ready / "manifest.json").read_bytes()).hexdigest()
+            raw = (ready / "manifest.json").read_bytes()
+            expected = hashlib.sha256(raw).hexdigest()
+            manifest = validate_package(ready, expected_manifest_sha256=expected)
         else:
             if not source.name.lower().endswith((".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2")):
                 raise ProtocolError("Use a .sh script, package folder, ZIP, or tar archive")
             kind = "archive"
             snapshot = temporary / "archive"
-            _copy_file(source, snapshot, MAX_ARCHIVE)
+            _copy_file(source, snapshot, MAX_ARCHIVE, sync=False)
             tree = safe_extract_archive(snapshot, temporary / "extracted")
             children = list(tree.iterdir())
-            root = tree
+            ready = tree
             if not (tree / "manifest.json").is_file() and len(children) == 1 and children[0].is_dir():
-                root = children[0]
-            expected = _copy_package(root, ready)
-        manifest = validate_package(ready, expected_manifest_sha256=expected)
+                ready = children[0]
+            manifest_file = ready / "manifest.json"
+            if not manifest_file.is_file() or _link(manifest_file):
+                raise ProtocolError("File missing or size mismatch")
+            with _regular_file(manifest_file) as stream:
+                raw = stream.read(min(MAX_SCRIPT, MAX_MANIFEST) + 1)
+            if len(raw) > min(MAX_SCRIPT, MAX_MANIFEST):
+                raise ProtocolError("Manifest exceeds size limit")
+            expected = hashlib.sha256(raw).hexdigest()
+            manifest = validate_package(ready, expected_manifest_sha256=expected)
         _publish_directory(ready, destination, os.rename, guard=_safe_path)
+        _cache_validated_package(destination, expected, manifest)
     return {"package": manifest, "directory": str(display_destination),
             "manifest_sha256": expected, "kind": kind}

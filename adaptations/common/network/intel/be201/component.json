@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "resource:intel-be201-firmware",
+  "name": {
+    "en": "Intel BE201 firmware",
+    "zh": "Intel BE201 固件"
+  },
+  "category": "wireless",
+  "description": {
+    "en": "Shared Intel BE201 c106 Wi-Fi and Bluetooth firmware.",
+    "zh": "Intel BE201 c106 Wi-Fi 与蓝牙通用固件。"
+  },
+  "applicability": {
+    "source": "common/network/intel/be201/source.toon"
+  },
+  "references": [
+    "common/network/intel/be201/source.toon"
+  ],
+  "installation": {
+    "kind": "source-only"
+  },
+  "tests": []
+}

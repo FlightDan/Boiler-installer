@@ -6,10 +6,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
-from protocol.hdr_contract import KIND, IDENTITY, PROFILES, LEGACY_PROFILES, FACTS, TARGET, VERSION, profile_bytes
-PINS={'upstream.lua':(5836,'a37042dbcbcb91515244bf42ec3f5efe96e04b9e417b6945dd476b31e48ae846'),
-      'HDR-MIT.txt':(1070,'1959942e9e263938024cbd4d8c63bba342647877777dd48056c467672dcb915a')}
-SOURCE_NAMES={'upstream.lua':'adaptations/brands/onexplayer/oxp3/scripts/hdr/upstream.lua',
+from protocol.hdr_contract import (COMMON_SHA256, COMMON_SIZE, FACTS, IDENTITY, KIND, LEGACY_PROFILES,
+                                   LICENSE_SHA256, LICENSE_SIZE, PROFILES, SOURCE, TARGET, VERSION, profile_bytes)
+PINS={'upstream.lua':(SOURCE['upstream_size'], SOURCE['upstream_sha256']),
+      'HDR-MIT.txt':(LICENSE_SIZE, LICENSE_SHA256)}
+SOURCE_NAMES={'upstream.lua':SOURCE['project_local_path'],
               'HDR-MIT.txt':'adaptations/brands/onexplayer/oxp3/scripts/hdr/UPSTREAM_LICENSE'}
 def sha(raw): return hashlib.sha256(raw).hexdigest()
 def document(path, value): path.write_text(json.dumps(value,indent=2)+'\n',encoding='utf-8')
@@ -56,6 +57,8 @@ def build(project,output):
     common=('-- SPDX-License-Identifier: MIT\n-- Derived from pinned public OXP3 source; see provenance.json.\n'
             'boiler_hdr_register = function(profile)\n'+source+'\nend\n'
             'if boiler_hdr_profile ~= nil then boiler_hdr_register(boiler_hdr_profile) end\n').encode()
+    if len(common) != COMMON_SIZE or sha(common) != COMMON_SHA256:
+        raise ValueError('Derived HDR common.lua differs from components/hdr-contract.lock.json')
     files={'payload/game/common.lua':common,'licenses/HDR-MIT.txt':checked['HDR-MIT.txt']}
     for key in profiles:files['payload/game/'+key+'.lua']=profile_bytes(key, profiles)
     inventory=[dict(path=n,size=len(raw),sha256=sha(raw)) for n,raw in sorted(files.items())]
@@ -71,7 +74,8 @@ def build(project,output):
     (output/'resources').mkdir();(output/'provenance').mkdir()
     document(output/'resources/gamma22-hdr-game.json',resource)
     document(output/'provenance/hdr-game-source-build.json',dict(kind='PinnedHdrSourceBuild',official_release=False,
-        source=dict(repository='https://github.com/FlightDan/OneXPlayer3-SteamOS',commit='72f864e0498c10366493c74608c5ffed62cc99ca',upstream_path='windows-installer/components/hdr/upstream.lua',project_local_path='adaptations/brands/onexplayer/oxp3/scripts/hdr/upstream.lua',license='MIT',license_upstream_path='windows-installer/components/hdr/UPSTREAM_LICENSE'),
+        source=dict(**{key: SOURCE[key] for key in ('repository', 'commit', 'upstream_path', 'project_local_path')},
+                    license='MIT', license_upstream_path='windows-installer/components/hdr/UPSTREAM_LICENSE'),
         inputs=[dict(path=n,size=s,sha256=h) for n,(s,h) in PINS.items()],files=inventory,
         hardware_accepted=False,x2_panel_model_known=False,production_authenticated=False))
     from protocol.resource_pool import decoder,validate_pool

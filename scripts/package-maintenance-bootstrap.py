@@ -29,7 +29,7 @@ def build_files(root):
 MAIN = (
     "import sys\n"
     "if sys.flags.isolated != 1 or sys.flags.no_user_site != 1:\n"
-    "    raise SystemExit('Use: python3 -I -B <installer.pyz> [--index-url URL --signature-url URL | --recover]')\n"
+    "    raise SystemExit('Use: python3 -I -B <installer.pyz> [--index-url URL --signature-url URL | --recover | --repair-homebrew]')\n"
     "from boiler_bootstrap import main\n"
     "raise SystemExit(main())\n"
 ).encode("utf-8")

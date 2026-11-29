@@ -47,6 +47,7 @@ class ToonRuntimeCatalogTests(unittest.TestCase):
         model.update(id='guide:example-future',canonical_id='device:example-future',legacy_aliases=dict(guide=[],package=[]),device_record_path='devices/example-future.json',name='未来机型',guide='brands/example/future/model.md')
         model['resource_model']['id']='device:example-future'
         model['resource_model'].pop('common_references', None)
+        model.pop('catalog_components', None)
         model['runtime']=dict(id='device:example-future',name={'en':'Future Demo','zh':'未来机型'},
             hardware_matching=dict(mode='advisory-exact-dmi-v1',pairs=[dict(manufacturer='EXAMPLE INC',model='FUTURE 1')]))
         model['components']=[dict(id='base-system',name='未来机型说明',recommendation='pending',default=False,
@@ -60,6 +61,11 @@ class ToonRuntimeCatalogTests(unittest.TestCase):
         shutil.copyfile(adaptations/'brands/onexplayer/oxp3/model.md',guide)
         path=adaptations/'devices/example/future.toon'; path.parent.mkdir(parents=True)
         path.write_text(parser.dumps(model),encoding='utf-8')
+        registry=adaptations/'device.json'
+        if registry.exists():
+            value=json.loads(registry.read_bytes())
+            value['devices'].append(dict(id=model['canonical_id'], source=path.relative_to(adaptations).as_posix()))
+            registry.write_text(json.dumps(value), encoding='utf-8')
         catalog.generate(adaptations)
         index=parser.loads((adaptations/'models.toon').read_bytes())
         self.assertEqual(len(index['models']),3)
@@ -67,23 +73,58 @@ class ToonRuntimeCatalogTests(unittest.TestCase):
         self.assertEqual(len(generated['runtime_models']),3)
         return adaptations
 
-    def snapshot_fixture(self,root):
+    def snapshot_fixture(self,root, *, registered=False):
         adaptations=self.source_fixture(root)
         checkout=root/'public'; checkout.mkdir()
-        def git(*args): return subprocess.check_output(['git','-C',str(checkout),*args],stderr=subprocess.PIPE)
-        subprocess.check_output(['git','init','-q',str(checkout)],stderr=subprocess.PIPE)
+        from scripts.trusted_git import resolve_git_executable
+        git_exe=resolve_git_executable()
+        def git(*args): return subprocess.check_output([git_exe,'-C',str(checkout),*args],stderr=subprocess.PIPE)
+        subprocess.check_output([git_exe,'init','-q',str(checkout)],stderr=subprocess.PIPE)
         git('config','user.name','Model snapshot fixture'); git('config','user.email','fixture@example.invalid')
         git('config','core.autocrlf','false'); git('remote','add','origin','https://github.com/'+runtime.REPOSITORY+'.git')
         for name,raw in catalog.views(adaptations).items():
             destination=checkout/name; destination.parent.mkdir(parents=True,exist_ok=True); destination.write_bytes(raw)
+        if registered:
+            from protocol.adaptation_catalog import component_rows, device_rows
+            index = component_rows(json.loads((adaptations/'index.json').read_bytes()))
+            devices = device_rows(json.loads((adaptations/'device.json').read_bytes()))
+            for name in ('index.json', 'device.json', *(row['path'] for row in index.values()), *(row['source'] for row in devices)):
+                destination=checkout/name; destination.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(adaptations/name, destination)
         git('add','.'); git('commit','-qm','Synthetic three-model display metadata')
         commit=git('rev-parse','HEAD').decode().strip()
         # The preparer must read exact committed Git objects, not mutable files.
         (checkout/'adaptations.json').write_text('{}')
         consumer=root/'consumer'
         lock=preparer.prepare(checkout,commit,consumer/'components/model-catalog')
-        self.assertEqual(len(lock['files']),4)
+        if registered:
+            shutil.copyfile(adaptations/'toon-parser-lock.json', consumer/'adaptations/toon-parser-lock.json')
+            shutil.copytree(adaptations/'vendor', consumer/'adaptations/vendor')
+            self.assertEqual(lock['schema_version'], 2)
+        else:
+            self.assertEqual(len(lock['files']),4)
         return consumer,lock
+
+    @unittest.skipUnless((ROOT/'adaptations/index.json').is_file(), 'Requires the registered catalog snapshot')
+    def test_registered_catalog_loads_models_offline_and_verifies_pinned_details(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, lock = self.snapshot_fixture(Path(temporary), registered=True)
+            self.assertEqual(runtime.verify_catalog_files(root), lock)
+            expected = {'device:oxp3', 'device:x2-mini', 'device:example-future'}
+            def no_network(*_): self.fail('The registered model catalog must read only the locked local snapshot')
+            self.assertEqual({model['id'] for model in runtime.load_models(root=root, reader=no_network)['models']}, expected)
+            proof = root/'adaptations/canonical-model-snapshot.json'
+            proof.write_text(json.dumps({'kind':'CanonicalModelSnapshot', 'repository':runtime.REPOSITORY,
+                                         'commit':'0'*40, 'files':[]}), encoding='utf-8')
+            with self.assertRaisesRegex(ProtocolError, 'different source commits'):
+                runtime.verify_catalog_files(root)
+            proof.unlink()
+            member = next(row for row in lock['files'] if row['path'].endswith('/component.json'))
+            path = root/'adaptations'/member['path']
+            path.write_bytes(path.read_bytes() + b' ')
+            self.assertEqual(runtime.model_identities(root), expected)
+            with self.assertRaisesRegex(ProtocolError, 'differs from its pinned source'):
+                runtime.verify_catalog_files(root)
 
     def test_third_toon_reaches_real_git_snapshot_and_offline_online_views(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -187,6 +228,8 @@ class ToonRuntimeCatalogTests(unittest.TestCase):
             consumer=Path(temporary); destination=consumer/'components/model-catalog'
             shutil.copytree(ROOT/'components/model-catalog',destination)
             path=destination/'lock.json'; lock=json.loads(path.read_bytes())
+            lock['schema_version'] = 1
+            lock['files'] = [entry for entry in lock['files'] if entry['path'] == 'adaptations.json' or entry['path'].endswith('/manifest.json')]
             for entry in lock['files']:
                 target=consumer/'adaptations'/entry['path']; target.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(ROOT/'adaptations'/entry['path'],target)
@@ -261,8 +304,10 @@ class ToonRuntimeCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             work=Path(temporary); consumer,_=self.snapshot_fixture(work)
             self.runtime_source_fixture(consumer)
-            def git(*args): return subprocess.check_output(['git','-C',str(consumer),*args],stderr=subprocess.PIPE)
-            subprocess.check_output(['git','init','-q',str(consumer)],stderr=subprocess.PIPE)
+            from scripts.trusted_git import resolve_git_executable
+            git_exe=resolve_git_executable()
+            def git(*args): return subprocess.check_output([git_exe,'-C',str(consumer),*args],stderr=subprocess.PIPE)
+            subprocess.check_output([git_exe,'init','-q',str(consumer)],stderr=subprocess.PIPE)
             git('config','user.name','Runtime artifact fixture'); git('config','user.email','fixture@example.invalid')
             git('config','core.autocrlf','false'); git('add','.'); git('commit','-qm','Three-model retained metadata fixture')
             commit=git('rev-parse','HEAD').decode().strip()

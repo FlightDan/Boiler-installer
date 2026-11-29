@@ -4,21 +4,31 @@ The package supplies immutable inputs; boot files are derived from the target,
 and the Engine owns the derived files and their preimages as one transaction.
 """
 import hashlib
+import json
 from pathlib import Path
 import struct
 
 from protocol.manifest import confined
-from .engine import MaintenanceError, _read
+from .engine import MaintenanceError, _read, _runtime_bytes
 
 IDENTITY = 'onexplayer:intel-microcode'
 BLOB_TARGET = 'usr/lib/firmware/intel-ucode/06-cc-02'
 LICENSE_TARGET = 'usr/share/licenses/boiler-firmware/microcode/intel/Intel-microcode.txt'
-INPUTS = {
-    BLOB_TARGET: (165888, '2960a456b2c672614487f410e774012e386bddeaefb5a9899b307ef682cb1536'),
-    LICENSE_TARGET: (1677, '03efb1491c7e899feb2665fa299363e64035e5444c1b8bc1f6ebed30de964e12'),
-}
 SIGNATURES = {0xc06c2, 0xc06c3}
 REVISION = 0x11d
+
+
+def _load_catalogue_inputs() -> dict[str, tuple[int, str]]:
+    intel = json.loads(_runtime_bytes('components/microcode-firmware.json'))['components']['microcode:intel']
+    blob = next(row for row in intel['files'] if row['target'] == BLOB_TARGET)
+    lic = next(row for row in intel['licenses'] if row['original_source'] == 'license')
+    return {
+        BLOB_TARGET: (blob['size'], blob['sha256']),
+        LICENSE_TARGET: (lic['size'], lic['sha256']),
+    }
+
+
+INPUTS = _load_catalogue_inputs()
 
 
 def check_component(component):
@@ -124,10 +134,9 @@ def prepare(root, component, payload, *, live=False):
     return derived, writes, proof, hardware
 
 
-def review(engine, component, payload, *, live=False):
-    """Bind target preimages and the complete derived transaction to review."""
+def _review_with_writes(engine, component, payload, *, live=False):
     from .adoption_blobs import observe
-    derived, _, proof, hardware = prepare(engine.root, component, payload, live=live)
+    derived, writes, proof, hardware = prepare(engine.root, component, payload, live=live)
     state = engine._state()
     if IDENTITY in state['components']:
         raise MaintenanceError('Restore or verify the existing microcode transaction first')
@@ -142,7 +151,13 @@ def review(engine, component, payload, *, live=False):
         if name == LICENSE_TARGET and observation['exists']:
             raise MaintenanceError('Existing microcode license requires explicit review')
         targets[name] = observation
-    return dict(derived=derived, proof=proof, hardware=hardware, targets=targets)
+    return dict(derived=derived, proof=proof, hardware=hardware, targets=targets), writes
+
+
+def review(engine, component, payload, *, live=False):
+    """Bind target preimages and the complete derived transaction to review."""
+    reviewed, _ = _review_with_writes(engine, component, payload, live=live)
+    return reviewed
 
 
 def apply_locked(engine, component, payload, expected, *, live=False):
@@ -150,12 +165,10 @@ def apply_locked(engine, component, payload, expected, *, live=False):
     import tempfile
     import uuid
     from .adoption_blobs import _directory
-    fresh = review(engine, component, payload, live=live)
+    fresh, writes = _review_with_writes(engine, component, payload, live=live)
     if fresh != expected:
         raise MaintenanceError('Microcode source, hardware, or boot preimage changed after review')
-    derived, writes, proof, hardware = prepare(engine.root, component, payload, live=live)
-    if (derived, proof, hardware) != (fresh['derived'], fresh['proof'], fresh['hardware']):
-        raise MaintenanceError('Microcode derivation changed before staging')
+    derived = fresh['derived']
     state = engine._state()
     from .core_retention import guard_apply
     from .ssd_boot import reject_conflicting_component
@@ -195,7 +208,7 @@ def verify(root, engine):
             or len(rows) != len(artifacts) + 1):
         raise MaintenanceError('Unexpected microcode transaction inventory')
     license_row = next(row for row in rows if row['target'] == LICENSE_TARGET)
-    if (license_row['size'], license_row['sha256']) != INPUTS[LICENSE_TARGET]:
+    if (license_row.get('size'), license_row.get('sha256')) != INPUTS[LICENSE_TARGET]:
         raise MaintenanceError('Microcode license differs from the reviewed input')
     operations = {row['target']: row for row in journal['operations']}
     if set(operations) != set(artifacts) | {LICENSE_TARGET}:

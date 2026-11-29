@@ -26,6 +26,21 @@ class MaintenanceError(RuntimeError):
     pass
 
 
+def _runtime_bytes(rel_path: str) -> bytes:
+    fs_path = Path(__file__).resolve().parents[1] / rel_path
+    if fs_path.is_file():
+        return fs_path.read_bytes()
+    archive = getattr(__loader__, 'archive', None)
+    if archive:
+        import zipfile
+        with zipfile.ZipFile(archive) as zf:
+            try:
+                return zf.read(rel_path)
+            except KeyError as error:
+                raise FileNotFoundError(rel_path) from error
+    raise FileNotFoundError(rel_path)
+
+
 def _overlapping_targets(names):
     folded=[name.casefold() for name in names]
     if len(set(folded)) != len(folded): return True
@@ -53,11 +68,12 @@ RUNTIME_FILES = (
     'components/oxp3_full_efi_provider.py', 'components/oxp3_full_efi_provider.lock.json',
     'components/oxp3_full_efi_provider.recovery.lock.json', 'components/x2_efi_provider.recovery.lock.json',
     'components/x2_efi_provider.hdr1100.recovery.lock.json', 'components/x2_efi_provider.hdr1100.release.recovery.lock.json',
-    'adaptations/common/ssd/GM7_POLICY.md', 'adaptations/common/scripts/licenses/upstream-fixes-MIT.txt',
+    'adaptations/common/ssd/acer/gm7/GM7_POLICY.md', 'adaptations/common/scripts/licenses/upstream-fixes-MIT.txt',
     'adaptations/records/oxp3-shared-base/opti031-inputs.json',
+    'adaptations/brands/onexplayer/x2-mini/bridge/source-lock.json',
     'maintenance/resource_staging.py',
-    'maintenance/hdr_resources.py', 'protocol/hdr_contract.py',
-    'maintenance/core_retention.py',
+    'maintenance/hdr_resources.py', 'protocol/hdr_contract.py', 'components/hdr-contract.lock.json',
+    'maintenance/core_retention.py', 'maintenance/homebrew_repair.py',
     'maintenance/__init__.py', 'maintenance/__main__.py', 'maintenance/engine.py',
     'maintenance/plugins.py', 'maintenance/updates.py', 'maintenance/adoption_blobs.py', 'maintenance/live_root.py',
     'maintenance/models.py', 'maintenance/model_ui.py', 'maintenance/model_ui_locale.py',
@@ -66,7 +82,7 @@ RUNTIME_FILES = (
     'maintenance/resource_runtime.py', 'maintenance/resource_entrypoints.py', 'maintenance/firmware_resources.py', 'maintenance/be201_model_resource.py', 'maintenance/cpu_resources.py', 'maintenance/resource_cli.py',
     'maintenance/feedback.py', 'maintenance/reporter.py', 'maintenance/release.json',
     'protocol/__init__.py', 'protocol/__main__.py', 'protocol/fetch.py', 'protocol/local.py', 'protocol/brand_bundle.py',
-    'protocol/manifest.py', 'protocol/model_catalog.py', 'protocol/model_options.py', 'protocol/capability_gates.py',
+    'protocol/manifest.py', 'protocol/model_catalog.py', 'protocol/adaptation_catalog.py', 'protocol/model_options.py', 'protocol/capability_gates.py',
     'protocol/component_versions.py',
     'protocol/trusted-public-key.pem',
     'protocol/resource_pool.py', 'protocol/resource_selection.py', 'protocol/resource_import.py', 'protocol/firmware_contract.py', 'protocol/cpu_contract.py', 'adaptations/toon-parser-lock.json',
@@ -104,10 +120,9 @@ def runtime_files(root=None):
                     raise MaintenanceError('Unreviewed maintenance runtime source: '+name+'/'+entry.name)
     # Metadata members come only from the checked display catalog lock. This
     # adds data, never code, packages, signatures or executable trust grants.
-    from protocol.model_catalog import read_lock, snapshot_records
+    from protocol.model_catalog import verify_catalog_files
     try:
-        snapshot_records(root)
-        lock=read_lock(root)
+        lock=verify_catalog_files(root)
     except (OSError,ValueError) as exc:
         raise MaintenanceError('Invalid or missing model catalog runtime snapshot: '+str(exc)) from exc
     # Retain the exact vendored parser used by resource pool validation.

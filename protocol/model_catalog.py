@@ -8,6 +8,7 @@ import re
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from . import adaptation_catalog as adaptation
 from .manifest import ProtocolError, confined, relative_path, validate_package
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,9 +145,13 @@ def catalog_records(catalog):
 
 
 def checked(data, expected):
+    return document(checked_bytes(data, expected))
+
+
+def checked_bytes(data, expected):
     if len(data) != expected['size'] or hashlib.sha256(data).hexdigest() != expected['sha256']:
         raise ProtocolError('Model catalog differs from its pinned source: ' + expected['path'])
-    return document(data)
+    return data
 
 
 def remote_bytes(url, maximum):
@@ -164,23 +169,32 @@ def read_lock(root):
     value = document(confined(root, 'components/model-catalog/lock.json').read_bytes())
     if not isinstance(value,dict): raise ProtocolError('Invalid model catalog lock object')
     source = value.get('source', {})
-    if (value.get('kind') != 'ModelCatalogLock' or value.get('schema_version') != 1
+    version = value.get('schema_version')
+    if (value.get('kind') != 'ModelCatalogLock' or version not in (1, 2)
             or type(value.get('schema_version')) is not int or not isinstance(source,dict)
             or (source.get('repository'),source.get('subtree')) not in ((REPOSITORY,SOURCE_SUBTREE),LEGACY_SOURCE)
+            or version == 2 and (source.get('repository'), source.get('subtree')) != (REPOSITORY, SOURCE_SUBTREE)
             or not isinstance(source.get('commit'),str) or not re.fullmatch('[0-9a-f]{40}', source['commit'])):
         raise ProtocolError('Invalid pinned model catalog lock')
     if source.get('subtree'): relative_path(source['subtree'])
     files=value.get('files')
-    if not isinstance(files,list) or not 2<=len(files)<=MAX_MODELS+1 or any(not isinstance(row,dict) for row in files):
+    maximum = MAX_MODELS + 1 if version == 1 else 2 * MAX_MODELS + adaptation.MAX_COMPONENTS + 3
+    if not isinstance(files,list) or not 2<=len(files)<=maximum or any(not isinstance(row,dict) for row in files):
         raise ProtocolError('Unexpected model catalog source inventory')
     paths=[entry.get('path') for entry in files]
     if any(not isinstance(path,str) for path in paths) or len({path.casefold() for path in paths})!=len(paths) or paths[0]!='adaptations.json':
         raise ProtocolError('Unexpected model catalog source inventory')
+    if version == 2 and not {adaptation.INDEX, adaptation.DEVICES} <= set(paths):
+        raise ProtocolError('Adaptation catalog and device registry must be pinned together')
     for entry in files:
         if (type(entry.get('size')) is not int or not 0 < entry['size'] <= 2 * 1024 * 1024
                 or not isinstance(entry.get('sha256'),str) or not re.fullmatch('[0-9a-f]{64}', entry['sha256'])):
             raise ProtocolError('Invalid model source digest')
-        if entry['path']!='adaptations.json': model_path(entry['path'])
+        path = relative_path(entry['path'])
+        if (path != 'adaptations.json' and not (version == 2 and (
+                path in (adaptation.INDEX, adaptation.DEVICES) or adaptation.MODEL_TOON.fullmatch(path)
+                or adaptation.COMPONENT_PATH.fullmatch(path)))):
+            model_path(path)
         confined(root/CATALOG_SOURCE, entry['path'])
     if sum(row['size'] for row in files)>MAX_CATALOG_BYTES:
         raise ProtocolError('Model catalog inventory exceeds total size limit')
@@ -193,7 +207,7 @@ def source_member(source, path):
     return (relative_path(subtree)+'/' if subtree else '') + relative_path(path)
 
 
-def guide_model(value, path, source, metadata=None):
+def guide_model(value, path, source, metadata=None, *, registered=False):
     model_path(path)
     if metadata is None:
         legacy=dict(schema_version=1,kind='AdaptationSourceCatalog',installable=False,
@@ -223,7 +237,8 @@ def guide_model(value, path, source, metadata=None):
             and (value['id'], path) in {
                 ('guide:oxp3', 'brands/onexplayer/oxp3/manifest.json'),
                 ('guide:x2-mini', 'brands/onexplayer/x2-mini/manifest.json')})
-        if (not (item.get('default') is False or packaged_default) or item.get('recommendation') not in
+        if (not (item.get('default') is False or packaged_default or registered and item.get('default') is True)
+                or item.get('recommendation') not in
                 {'required', 'recommended', 'optional', 'conditional', 'pending', 'excluded'}
                 or not isinstance(item.get('dependencies'), list) or any(not isinstance(dep,str) or dep not in ids for dep in item['dependencies'])
                 or not isinstance(item.get('name'), str) or not isinstance(item.get('notes'), str)):
@@ -245,9 +260,121 @@ def _snapshot_files(root, lock):
             for entry in lock['files']}
 
 
+def catalog_members(index, devices, projections):
+    rows = adaptation.component_rows(document(index))
+    registry = adaptation.device_rows(document(devices))
+    return {adaptation.INDEX, adaptation.DEVICES, 'adaptations.json',
+            *(row['path'] for row in rows.values()), *(row['source'] for row in registry),
+            *(row['manifest'] for row in projections)}
+
+
+def _registered_models(read, source, parser):
+    result = []
+    for row in adaptation.device_rows(document(read(adaptation.DEVICES))):
+        toon_path = row['source']
+        model = parser.loads(read(toon_path).decode('utf-8'), strict=True)
+        if not isinstance(model, dict) or model.get('canonical_id') != row['id']:
+            raise ProtocolError('Device registry identity differs from TOON: ' + toon_path)
+        runtime = model.get('runtime')
+        if not isinstance(runtime, dict):
+            raise ProtocolError('Missing TOON runtime model: ' + toon_path)
+        _, brand, filename = toon_path.split('/')
+        path = 'brands/' + brand + '/' + filename.removesuffix('.toon') + '/manifest.json'
+        record = dict(runtime, manifest=path, guide_id=model.get('id'))
+        runtime_record(record)
+        aliases = model.get('legacy_aliases', {}).get('package', [])
+        if record['id'] != row['id'] and aliases != [record['id']]:
+            raise ProtocolError('TOON runtime identity is not a declared alias: ' + toon_path)
+        display = guide_model(model, path, source, record, registered=True)
+        display['catalog_components'] = model.get('catalog_components', [])
+        result.append((record, display))
+    if len({record['id'] for record, _ in result}) != len(result):
+        raise ProtocolError('Duplicate registered model runtime identity')
+    return result
+
+
+def verify_adaptation_catalog(contents, parser, source, *, source_members=None):
+    """Validate all metadata at snapshot preparation and packaging time."""
+    if not {adaptation.INDEX, adaptation.DEVICES} & contents.keys():
+        return set()
+    if not {adaptation.INDEX, adaptation.DEVICES} <= contents.keys():
+        raise ProtocolError('Incomplete adaptation catalog root')
+    index = adaptation.component_rows(document(contents[adaptation.INDEX]))
+    projections = catalog_records(document(contents['adaptations.json']))
+    members = catalog_members(contents[adaptation.INDEX], contents[adaptation.DEVICES], projections)
+    if not members <= contents.keys():
+        raise ProtocolError('Missing pinned adaptation catalog member')
+    registered = _registered_models(contents.__getitem__, source, parser)
+    if {row['manifest']: row for row in projections} != {row['manifest']: row for row, _ in registered}:
+        raise ProtocolError('Legacy model projection differs from device registry and TOON')
+    for record, model in registered:
+        refs = model['catalog_components']
+        if (not isinstance(refs, list) or not all(isinstance(ref, str) and ref in index for ref in refs)
+                or len(set(refs)) != len(refs)
+                or any('catalog_id' in component and component['catalog_id'] not in refs for component in model['components'])):
+            raise ProtocolError('Unknown or duplicate TOON component reference')
+        stored = guide_model(document(contents[record['manifest']]), record['manifest'], source, record, registered=True)
+        if stored['components'] != model['components']:
+            raise ProtocolError('Legacy guide projection differs from model TOON')
+    for row in index.values():
+        detail = adaptation.verify_detail(document(contents[row['path']]), row)
+        if source_members is not None:
+            refs = set(detail['references'])
+            if detail['installation']['kind'] == 'engine-hooks-v1':
+                refs.add(str(Path(row['path']).parent / 'install.sh').replace('\\', '/'))
+            if not refs <= source_members:
+                raise ProtocolError('Unpinned component source reference: ' + row['id'])
+    toons = {path for path in contents if adaptation.MODEL_TOON.fullmatch(path)}
+    details = {path for path in contents if adaptation.COMPONENT_PATH.fullmatch(path)}
+    if not (toons | details) <= members:
+        raise ProtocolError('Unregistered model TOON or component descriptor')
+    return members
+
+
+def _local_member(root, lock):
+    entries = {entry['path']: entry for entry in lock['files']}
+
+    def read(path):
+        if path not in entries:
+            raise ProtocolError('Unpinned adaptation catalog member: ' + path)
+        entry = entries[path]
+        with confined(root / CATALOG_SOURCE, path).open('rb') as stream:
+            return checked_bytes(stream.read(entry['size'] + 1), entry)
+
+    return read
+
+
+def verify_catalog_files(root):
+    root = Path(root).resolve()
+    lock = read_lock(root)
+    if lock['schema_version'] == 1:
+        snapshot_records(root)
+        return lock
+    from .resource_pool import decoder
+    read = _local_member(root, lock)
+    contents = {entry['path']: read(entry['path']) for entry in lock['files']}
+    members = verify_adaptation_catalog(contents, decoder(root / CATALOG_SOURCE), lock['source'])
+    if members != contents.keys():
+        raise ProtocolError('Unexpected adaptation catalog lock member')
+    source_lock = root / CATALOG_SOURCE / 'canonical-model-snapshot.json'
+    if source_lock.is_file():
+        snapshot = document(confined(root / CATALOG_SOURCE, source_lock.name).read_bytes())
+        if (snapshot.get('kind') != 'CanonicalModelSnapshot'
+                or (snapshot.get('repository'), snapshot.get('commit')) != (lock['source']['repository'], lock['source']['commit'])):
+            raise ProtocolError('Adaptation metadata and canonical snapshot have different source commits')
+        inventory = {entry['path']: (entry['size'], entry['sha256']) for entry in snapshot['files']}
+        if any(inventory.get(CATALOG_SOURCE + '/' + entry['path']) != (entry['size'], entry['sha256']) for entry in lock['files']):
+            raise ProtocolError('Adaptation metadata differs from the canonical snapshot inventory')
+    return lock
+
+
 def snapshot_records(root):
     root=Path(root).resolve()
-    lock=read_lock(root); files=_snapshot_files(root,lock)
+    lock=read_lock(root)
+    if lock['schema_version'] == 2:
+        from .resource_pool import decoder
+        return [row for row, _ in _registered_models(_local_member(root, lock), lock['source'], decoder(root / CATALOG_SOURCE))]
+    files=_snapshot_files(root,lock)
     records=catalog_records(files['adaptations.json'])
     if {row['manifest'] for row in records}!=set(files)-{'adaptations.json'}:
         raise ProtocolError('Catalog snapshot inventory differs from listed guides')
@@ -281,7 +408,9 @@ def bundled_packages(root):
     archive = None
     if kind == 'LocalTestModelBrandBundle':
         archive = value.get('archive')
-        if (not isinstance(archive, dict) or archive.get('path') != 'cache/model-bundles/onexplayer.zip'
+        if (not isinstance(archive, dict)
+                or not isinstance(archive.get('path'), str)
+                or not re.fullmatch(r'cache/model-bundles/[a-z][a-z0-9-]*\.zip', archive['path'])
                 or type(archive.get('size')) is not int or archive['size'] <= 0
                 or not isinstance(archive.get('sha256'), str) or not re.fullmatch('[0-9a-f]{64}', archive['sha256'])):
             raise ProtocolError('Invalid bundled brand archive anchor')
@@ -350,6 +479,11 @@ def bundled_model_package(identity, *, trust_local_test=False, root=ROOT, destin
 def load_models(*, root=ROOT, online=True, reader=None, include_bundles=True):
     root = Path(root).resolve()
     lock = read_lock(root)
+    if lock['schema_version'] == 2:
+        from .resource_pool import decoder
+        registered = _registered_models(_local_member(root, lock), lock['source'], decoder(root / CATALOG_SOURCE))
+        return dict(source=lock['source'], offline=True, models=[model for _, model in registered],
+                    bundled_packages=bundled_packages(root) if include_bundles else [])
     reader = reader or remote_bytes
     files, offline = {}, not online
     if online:

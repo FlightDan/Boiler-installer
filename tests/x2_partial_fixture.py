@@ -25,6 +25,9 @@ def copy_toon_sources(parser_source, destination, *, catalog=None):
         rows.append((row['path'],raw))
     parser_source,destination=Path(parser_source),Path(destination)
     names={'toon-parser-lock.json'}
+    for helper in ('vendor/toon-parser-lock.json','scripts/model-identity.py','scripts/common-device-sources.py','scripts/adaptations.py'):
+        if (parser_source/helper).is_file():
+            names.add(helper)
     parser_lock=json.loads((parser_source/'toon-parser-lock.json').read_bytes())
     names.update('vendor/'+row['path'] for row in parser_lock['files'])
     rows.extend((name,(parser_source/name).read_bytes()) for name in sorted(names))

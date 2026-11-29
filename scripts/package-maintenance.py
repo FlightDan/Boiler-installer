@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from protocol.manifest import confined, load_json, relative_path, validate_manifest, validate_package
 from maintenance.engine import RUNTIME_FILES
 from maintenance.model_ui_locale import desktop_entry
+from scripts.trusted_git import read_commit_blobs, resolve_git_executable
 
 REPOSITORY = 'FlightDan/Boiler-installer'
 PUBLIC_KEY_SHA256 = 'c3f443312c74bcdc3013d7a9deb306473dc6c3b21f6625319012c9dbdb9b1e86'
@@ -50,11 +51,10 @@ def record(name, data):
 def runtime_inventory(root):
     # Use the same explicit runtime members as the installer; ignored working
     # files remain outside the export instead of being scanned into it.
-    from protocol.model_catalog import read_lock, snapshot_records
+    from protocol.model_catalog import verify_catalog_files
     from protocol.resource_pool import decoder
     root = Path(root).resolve()
-    snapshot_records(root)
-    model_lock = read_lock(root)
+    model_lock = verify_catalog_files(root)
     decoder(root/'adaptations')
     parser_lock = json.loads((root/'adaptations/toon-parser-lock.json').read_bytes())
     return (*RUNTIME_FILES, *('adaptations/vendor/'+entry['path'] for entry in parser_lock['files']),
@@ -67,8 +67,10 @@ def committed_sources(root, source_commit):
         raise ValueError('Exact 40-character public source commit required')
     root = Path(root).resolve()
 
+    git_exe = resolve_git_executable()
+
     def git(*args):
-        return subprocess.check_output([os.environ.get('BOILER_GIT_EXE', 'git'), '-C', str(root), *args], stderr=subprocess.PIPE)
+        return subprocess.check_output([git_exe, '-C', str(root), *args], stderr=subprocess.PIPE)
 
     if Path(git('rev-parse', '--show-toplevel').decode().strip()).resolve() != root:
         raise ValueError('An independent public checkout rooted at --root is required')
@@ -81,21 +83,13 @@ def committed_sources(root, source_commit):
     if (whitelist.get('kind') != 'BoilerSourceWhitelist' or not isinstance(names, list) or
             any(not isinstance(name, str) for name in names) or len(names) != len(set(names))):
         raise ValueError('Invalid source whitelist')
-    entries = {}
-    for entry in git('ls-tree', '-rz', source_commit).split(b'\x00'):
-        if not entry:
-            continue
-        metadata, name = entry.split(b'\t', 1)
-        mode, kind, _ = metadata.decode().split()
-        if mode not in ('100644', '100755') or kind != 'blob':
-            raise ValueError('Source links and submodules are forbidden')
-        entries[name.decode('utf-8')] = mode
-    if set(entries) != set(names):
-        raise ValueError('Committed source differs from the explicit source whitelist')
-    contents = {}
-    for name in sorted(names):
+    sorted_names = sorted(names)
+    for name in sorted_names:
         relative_path(name)
-        data = git('show', source_commit+':'+name)
+    blobs = read_commit_blobs(root, source_commit, sorted_names, git_exe=git_exe, require_exact_tree=True)
+    contents = {}
+    for name in sorted_names:
+        data = blobs[name]
         if confined(root, name).read_bytes() != data:
             raise ValueError('Working bytes differ from committed public source: '+name)
         contents[name] = data

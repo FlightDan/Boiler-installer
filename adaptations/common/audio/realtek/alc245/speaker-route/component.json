@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "resource:oxp3-speaker-route",
+  "name": {
+    "en": "Realtek ALC245 speaker route",
+    "zh": "Realtek ALC245 扬声器路由"
+  },
+  "category": "hardware",
+  "description": {
+    "en": "Source record; runtime integration and hardware acceptance are separate.",
+    "zh": "源码记录；运行时接入和硬件验收分别确认。"
+  },
+  "applicability": {
+    "source": "common/audio/realtek/alc245/speaker-route/source.toon"
+  },
+  "references": [
+    "common/audio/realtek/alc245/speaker-route/source.toon"
+  ],
+  "installation": {
+    "kind": "source-only"
+  },
+  "tests": []
+}

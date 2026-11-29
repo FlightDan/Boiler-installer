@@ -342,7 +342,7 @@ public static class Backend
         if (fixture != null) fixture = Path.GetFullPath(fixture);
         if (stateDisk != null) stateDisk = Path.GetFullPath(stateDisk);
         if (task is "build" or "refine-preview") throw new InvalidOperationException("旧 OXP3 预览构建入口已迁移到机型包；请使用 Boiler 三种安装流程。 / Legacy model preview builders are disabled; use the Boiler installation workflow.");
-        if (task is not ("vm-boot-serial" or "firmware-plan" or "source-info" or "home-copy-plan" or "home-copy-plan-checks" or "secret-input-check" or "resize-prepared" or "capacity-check" or "refind-image" or "physical-readiness" or "upgrade-source" or "model-maintenance-check" or "integration-delta-check" or "integration-verify" or "integration-check" or "integration" or "smoke" or "inspect" or "build" or "verify" or "partition-test" or "handoff-metadata" or "handoff-binding" or "install-session-test" or "session-intent-interrupt" or "session-intent-recover" or "journal-migration-check" or "ui-installed-check" or "ui-cancelled-check" or "deployment-test" or "deployment-interrupt" or "deployment-recovery" or "firstboot-prepare" or "firstboot-verify" or "ui-bootstrap-seed" or "shared-state-test" or "hdr-test" or "plugin-test" or "refine-preview")) throw new ArgumentException("Unknown task");
+        if (task is not ("vm-boot-serial" or "firmware-plan" or "source-info" or "home-copy-plan" or "home-copy-plan-checks" or "secret-input-check" or "resize-prepared" or "capacity-check" or "refind-image" or "physical-readiness" or "upgrade-source" or "model-maintenance-check" or "integration-delta-check" or "integration-verify" or "integration-check" or "integration" or "smoke" or "inspect" or "verify" or "partition-test" or "handoff-metadata" or "handoff-binding" or "install-session-test" or "session-intent-interrupt" or "session-intent-recover" or "journal-migration-check" or "ui-installed-check" or "ui-cancelled-check" or "deployment-test" or "deployment-interrupt" or "deployment-recovery" or "firstboot-prepare" or "firstboot-verify" or "ui-bootstrap-seed" or "shared-state-test" or "hdr-test" or "plugin-test")) throw new ArgumentException("Unknown task");
         if (task is "model-maintenance-check" or "integration" or "refind-image" or "resize-prepared" or "capacity-check")
         {
             if (image == null) throw new ArgumentException("Missing independent prepared image.");
@@ -352,9 +352,7 @@ public static class Backend
             throw new ArgumentException("Unsupported intent fault boundary");
         var requiresStateDisk = task is "ui-bootstrap-seed" or "install-session-test" or "session-intent-interrupt" or "session-intent-recover";
         if (requiresStateDisk != (stateDisk != null)) throw new ArgumentException("This task requires its own persistent staging disk");
-        if (writable != (task is "build" or "refine-preview" or "integration" or "upgrade-source" or "refind-image" or "resize-prepared" or "capacity-check" or "model-maintenance-check")) throw new ArgumentException("Only build tasks can modify an output image");
-        if (task == "refine-preview" && (image == null || !Path.GetFullPath(image).StartsWith(Path.Combine(Root, "output") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("开发预览更新只允许工具工作区内的输出副本。");
+        if (writable != (task is "integration" or "upgrade-source" or "refind-image" or "resize-prepared" or "capacity-check" or "model-maintenance-check")) throw new ArgumentException("Only build tasks can modify an output image");
         if (image != null && (!File.Exists(image) || !string.Equals(Path.GetExtension(image), ".img", StringComparison.OrdinalIgnoreCase) || Path.GetFullPath(image).StartsWith(@"\\.\", StringComparison.Ordinal))) throw new InvalidOperationException("虚拟机只接收普通 .img 文件。");
         if ((task == "upgrade-source") != (updateRoot != null)) throw new IOException("Upgrade task requires a root partition image.");
         if (task == "upgrade-source") RecoveryImage.ValidateRaw(image ?? throw new IOException("Missing recovery image."));
@@ -433,10 +431,9 @@ public static class Backend
             // Missing optional resources are reported by the component installer.
             // Copy/write errors still propagate: the payload must be trustworthy.
             CopyIntegrationPayload(integrationPayload, payload, metadataOnly: task == "firmware-plan");
+            if (task != "firmware-plan") CopyGuestModelMetadata(payload);
         }
-        if (task is "build" or "refine-preview")
-            CopyDirectory(Path.Combine(Root, "runtime/console"), Path.Combine(payload, "console"));
-        if (task is "model-maintenance-check" or "build" or "refine-preview" or "hdr-test" or "shared-state-test" or "firstboot-prepare")
+        if (task is "model-maintenance-check" or "hdr-test" or "shared-state-test" or "firstboot-prepare")
             CopyDirectory(Path.Combine(Root, "components"), Path.Combine(payload, "components"));
         if (task == "plugin-test")
         {
@@ -449,27 +446,6 @@ public static class Backend
         }
         if (selection != null) await File.WriteAllTextAsync(Path.Combine(payload, "selection.json"), selection, token);
         if (faultBoundary != null) await File.WriteAllTextAsync(Path.Combine(payload, "fault-boundary.txt"), faultBoundary, token);
-        if (task is "build" or "refine-preview" && selection != null)
-        {
-            using var choices = System.Text.Json.JsonDocument.Parse(selection);
-            if (choices.RootElement.TryGetProperty("resources", out var selectedResources))
-            foreach (var resource in selectedResources.EnumerateArray())
-            {
-                var resourceId = resource.GetString();
-                if (resourceId is not ("waydroid" or "oxp3-controls" or "hdr")) throw new InvalidOperationException("不支持此组件资源。");
-                var from = Path.Combine(Root, "cache/components", resourceId);
-                var to = Path.Combine(payload, "resources", resourceId); Directory.CreateDirectory(to);
-                using var profile = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(from, "profile.json"), token));
-                var filenames = resourceId == "waydroid"
-                    ? new[] { "profile.json", "intel-ibt-kernel-calls.patch", profile.RootElement.GetProperty("archive").GetString()!, profile.RootElement.GetProperty("source_archive").GetString()! }
-                    : new[] { "profile.json", profile.RootElement.GetProperty("archive").GetString()! };
-                foreach (var name in filenames)
-                {
-                    if (Path.GetFileName(name) != name) throw new InvalidOperationException("组件资源路径无效。");
-                    File.Copy(Path.Combine(from, name), Path.Combine(to, name), false);
-                }
-            }
-        }
         var transport = InstallationTemporaryFiles.NewTransportDirectory();
         if (checkSplitPayload)
         {
@@ -756,6 +732,21 @@ public static class Backend
         File.WriteAllBytes(Path.Combine(destination, "manifest.json"), manifestBytes);
         if (privatePayload != null && File.Exists(Path.Combine(privatePayload, "firmware-plan.json")))
             File.Copy(Path.Combine(privatePayload, "firmware-plan.json"), Path.Combine(payload, "firmware-plan.json"));
+    }
+
+    internal static void CopyGuestModelMetadata(string payload)
+    {
+        // Guest imports resolve adaptation paths relative to the transport root.
+        // Reuse the already verified bytes carried by the retained runtime.
+        var retainedRuntime = Path.Combine(payload, "integration", "maintenance-runtime");
+        foreach (var relative in new[] {
+            "adaptations/brands/onexplayer/x2-mini/bridge/source-lock.json",
+            "adaptations/common/scripts/licenses/upstream-fixes-MIT.txt" })
+        {
+            var target = Path.Combine(payload, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(Path.Combine(retainedRuntime, relative), target);
+        }
     }
 
     internal static void CopyDirectory(string from, string to)

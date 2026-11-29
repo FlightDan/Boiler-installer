@@ -9,16 +9,45 @@ public partial class MainWindow
     private CancellationTokenSource? sourceInspection;
     private string? inspectedSourceKey;
     private string? inspectedSourceDigest;
+    private ReviewedSourceBinding? inspectedSourceBinding;
     private JsonElement? inspectedSourceInfo;
     private long? inspectedSourceCapacity;
-    private long? CurrentImportedCapacity => installMode == "imported" && CurrentSourceDigest != null ? inspectedSourceCapacity : null;
+    private long? CurrentImportedCapacity => installMode == "imported" && CurrentSourceReviewed ? inspectedSourceCapacity : null;
     private OfficialSourceBinding? inspectedOfficialSource;
     private string? inspectedOfficialKey;
+    private void ReleaseStagedSources()
+    {
+        OfficialSystem.CleanupStagedSnapshot(inspectedSourceBinding?.SnapshotPath);
+        OfficialSystem.CleanupStagedSnapshot(inspectedOfficialSource?.SnapshotPath);
+    }
     private void ResetImageInspection()
     {
+        OfficialSystem.CleanupStagedSnapshot(inspectedSourceBinding?.SnapshotPath);
         inspectedSourceKey = inspectedSourceDigest = null;
+        inspectedSourceBinding = null;
         inspectedSourceInfo = null; inspectedSourceCapacity = null;
         PartitionSelector.DefaultCapacityGiB = 128;
+    }
+    private void ResetWorkspaceSources(string oldWorkspace)
+    {
+        OfficialSystem.CleanupStagedSnapshot(inspectedSourceBinding?.SnapshotPath, oldWorkspace);
+        OfficialSystem.CleanupStagedSnapshot(inspectedOfficialSource?.SnapshotPath, oldWorkspace);
+        inspectedSourceKey = inspectedSourceDigest = null;
+        inspectedSourceBinding = null;
+        inspectedSourceInfo = null; inspectedSourceCapacity = null;
+        inspectedOfficialSource = null; inspectedOfficialKey = null;
+        PartitionSelector.DefaultCapacityGiB = 128;
+    }
+    private ulong CurrentWorkspaceRequirement()
+    {
+        string? official = null;
+        if (installMode != "imported" && UsePrepared.IsChecked != true && Upgrade310.IsChecked == true)
+        {
+            try { official = SelectedOfficialSourcePath(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+        return MediaSpace.WorkspaceRequirement(ImagePath.Text, physicalInstallation, UsePrepared.IsChecked == true,
+            installMode == "imported", CurrentReviewedSourceBinding, official, CurrentOfficialSourceBinding);
     }
     private string SourceInfoKey()
     {
@@ -44,6 +73,7 @@ public partial class MainWindow
 
     private void ResetOfficialSourceInspection()
     {
+        OfficialSystem.CleanupStagedSnapshot(inspectedOfficialSource?.SnapshotPath);
         inspectedOfficialSource = null;
         inspectedOfficialKey = null;
     }
@@ -54,7 +84,9 @@ public partial class MainWindow
             try
             {
                 var path = SelectedOfficialSourcePath();
-                return inspectedOfficialSource != null && OfficialSystem.SourceKey(path) == inspectedOfficialKey ? inspectedOfficialSource : null;
+                return inspectedOfficialSource != null
+                    && (inspectedOfficialSource.SnapshotPath == null || inspectedOfficialSource.HasValidSnapshot())
+                    && OfficialSystem.SourceKey(path) == inspectedOfficialKey ? inspectedOfficialSource : null;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
         }
@@ -79,41 +111,67 @@ public partial class MainWindow
         }
     }
 
+    private ReviewedSourceBinding? CurrentReviewedSourceBinding => CurrentSourceReviewed && inspectedSourceBinding != null
+        && (inspectedSourceBinding.SnapshotPath == null || inspectedSourceBinding.HasValidSnapshot()) ? inspectedSourceBinding : null;
+
     private async Task PrepareSourceBindingsAsync()
     {
         if (sourceInspectionBusy) throw new InvalidOperationException("Source verification is already in progress.");
-        var needsImage = CurrentSourceReviewed && inspectedSourceDigest == null;
+        var needsImage = CurrentSourceReviewed && CurrentReviewedSourceBinding == null
+            && (inspectedSourceBinding != null || inspectedSourceDigest == null);
         var needsUpgrade = Upgrade310.IsChecked == true && installMode != "imported" && UsePrepared.IsChecked != true
             && inspectedOfficialKey != null && CurrentOfficialSourceBinding == null;
         if (!needsImage && !needsUpgrade) return;
         sourceInspectionBusy = true;
         sourceInspection = new CancellationTokenSource();
+        var token = sourceInspection.Token;
         WizardShell.IsEnabled = false;
         ValidationMessage.Text = PartitionInventory.L("正在校验安装源，请稍候…", "Verifying installation sources; please wait…");
+        ReviewedSourceBinding? stagedImage = null;
+        OfficialSourceBinding? stagedOfficial = null;
         try
         {
+            await Task.Yield();
+            token.ThrowIfCancellationRequested();
+            MediaSpace.RequireAvailable(Directory.Exists(InstallationController.Work) ? InstallationController.Work : Path.GetPathRoot(InstallationController.Work)!, CurrentWorkspaceRequirement());
             if (needsImage)
             {
                 var key = SourceInfoKey();
                 if (key != inspectedSourceKey) throw new IOException("The selected image changed after review.");
-                var digest = await SourceFileDigest.ComputeAsync(ImagePath.Text, sourceInspection.Token);
-                sourceInspection.Token.ThrowIfCancellationRequested();
+                var imagePath = ImagePath.Text;
+                var prepared = UsePrepared.IsChecked == true;
+                stagedImage = await Task.Run(() => BoilerImage.StageReviewedSourceAsync(imagePath, prepared, token), token);
+                token.ThrowIfCancellationRequested();
                 if (key != SourceInfoKey()) throw new IOException("The selected image changed during verification.");
-                inspectedSourceDigest = digest.Sha256;
             }
             if (needsUpgrade)
             {
+                token.ThrowIfCancellationRequested();
                 var path = SelectedOfficialSourcePath();
                 var key = OfficialSystem.SourceKey(path);
                 if (key != inspectedOfficialKey) throw new IOException("The upgrade source changed after review.");
-                var digest = await SourceFileDigest.ComputeAsync(path, sourceInspection.Token);
-                sourceInspection.Token.ThrowIfCancellationRequested();
+                stagedOfficial = await Task.Run(() => OfficialSystem.StageReviewedSourceAsync(path, token), token);
+                token.ThrowIfCancellationRequested();
                 if (key != OfficialSystem.SourceKey(SelectedOfficialSourcePath())) throw new IOException("The upgrade source changed during verification.");
-                inspectedOfficialSource = new(digest.Path, digest.Sha256, digest.Length, digest.LastWriteUtcTicks);
+            }
+            if (stagedImage != null)
+            {
+                OfficialSystem.CleanupStagedSnapshot(inspectedSourceBinding?.SnapshotPath);
+                inspectedSourceBinding = stagedImage;
+                inspectedSourceDigest = stagedImage.Sha256;
+                stagedImage = null;
+            }
+            if (stagedOfficial != null)
+            {
+                OfficialSystem.CleanupStagedSnapshot(inspectedOfficialSource?.SnapshotPath);
+                inspectedOfficialSource = stagedOfficial;
+                stagedOfficial = null;
             }
         }
         finally
         {
+            if (stagedImage != null) OfficialSystem.CleanupStagedSnapshot(stagedImage.SnapshotPath);
+            if (stagedOfficial != null) OfficialSystem.CleanupStagedSnapshot(stagedOfficial.SnapshotPath);
             sourceInspection.Dispose(); sourceInspection = null; sourceInspectionBusy = false;
             WizardShell.IsEnabled = true; UpdateNavigationState();
         }
@@ -138,7 +196,9 @@ public partial class MainWindow
         return InstallerI18n.Format($"Valve 官方下载源：SteamOS {OfficialSystem.Version} · build {OfficialSystem.Build}。",
             $"Valve official download source: SteamOS {OfficialSystem.Version} · build {OfficialSystem.Build}.");
     }
-    private string? CurrentSourceDigest => CurrentSourceReviewed ? inspectedSourceDigest : null;
+    private string? CurrentSourceDigest => CurrentSourceReviewed
+        && (inspectedSourceBinding == null || inspectedSourceBinding.SnapshotPath == null || inspectedSourceBinding.HasValidSnapshot())
+        ? inspectedSourceDigest : null;
     private string SelectedOfficialSourcePath()
     {
         var path = officialDownloadPanel.AssociatedSourcePath ?? OfficialSystem.RequirePreparedSource();

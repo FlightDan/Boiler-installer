@@ -280,6 +280,7 @@ def main(argv=None) -> int:
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--index-url", help="HTTPS URL of the generic maintenance DeviceIndex JSON")
     actions.add_argument("--recover", action="store_true", help="Explicitly recover preserved maintenance transactions")
+    actions.add_argument("--repair-homebrew", action="store_true", help="Repair active SteamOS 3.10 homebrew directory ownership")
     parser.add_argument("--signature-url", help="HTTPS URL of its detached Ed25519 signature")
     args = parser.parse_args(argv)
     try:
@@ -287,7 +288,12 @@ def main(argv=None) -> int:
             raise BootstrapError("Run this installer as root on the SteamOS target")
         if sys.flags.isolated != 1 or sys.flags.no_user_site != 1:
             raise BootstrapError("Launch the standalone installer with Python isolated mode: python3 -I -B <installer.pyz>")
-        if args.recover:
+        if args.repair_homebrew:
+            if args.signature_url:
+                parser.error("--signature-url is only valid with --index-url")
+            from maintenance.homebrew_repair import repair
+            result = repair()
+        elif args.recover:
             if args.signature_url:
                 parser.error("--signature-url is only valid with --index-url")
             result = recover(Path("/"))

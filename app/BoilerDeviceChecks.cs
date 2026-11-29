@@ -75,16 +75,17 @@ internal static class BoilerDeviceChecks
         void RequireGeneralPanel(Visibility expected, string context)
         {
             var detector = Field<Border>(window, "currentHardwarePanel");
-            if (detector.Visibility != expected || !Field<StackPanel>(window, "customBuild").Children.Contains(detector))
+            if (Field<Button>(window, "currentHardwareDetectButton").Visibility != expected
+                || !detector.IsAncestorOf(Field<CheckBox>(window, "customSelectedOnlyFilter"))
+                || !Field<StackPanel>(window, "customBuild").IsAncestorOf(detector))
                 throw new IOException("Unexpected Current-PC detector visibility " + context + ".");
         }
         typeof(MainWindow).GetMethod("ClearDeviceSelection", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
         await Flush(window); RequireGeneralPanel(Visibility.Visible, "before selecting a model");
-        var expectedTitle = PartitionInventory.L("识别当前电脑硬件", "Detect this computer's hardware");
-        var expectedIntro = PartitionInventory.L("识别当前 Windows 电脑的部件，辅助选择对应构件。", "Identify components on this Windows computer to help choose matching components.");
-        if (Field<TextBlock>(window, "currentHardwareTitle").Text != expectedTitle
-            || Field<TextBlock>(window, "currentHardwareIntro").Text != expectedIntro
-            || Field<Button>(window, "currentHardwareDetectButton").Content as string != expectedTitle)
+        var expectedTitle = PartitionInventory.L("自动勾选匹配硬件", "Auto-select matching hardware");
+        var detectButton = Field<Button>(window, "currentHardwareDetectButton");
+        if (detectButton.Content is not TextBlock caption || caption.Text != expectedTitle
+            || System.Windows.Automation.AutomationProperties.GetName(detectButton) != expectedTitle)
             throw new IOException("Current-PC detector controls did not use the active language.");
 
         using var package = JsonDocument.Parse("""

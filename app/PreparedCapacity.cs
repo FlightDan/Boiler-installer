@@ -5,7 +5,7 @@ namespace OxpInstaller;
 
 internal static class PreparedCapacity
 {
-    internal static async Task<string> ExpandAsync(string image, string directory, long capacity, Action<string> log, CancellationToken token)
+    internal static async Task<string> ExpandAsync(string image, string directory, long capacity, Action<string> log, CancellationToken token, bool preserveInput = false)
     {
         PreparedDisk before;
         using (var source = new PreparedDiskImage(image)) before = source.Layout;
@@ -15,7 +15,7 @@ internal static class PreparedCapacity
             throw new IOException("安装容量小于系统布局，或未按 MiB 对齐。 / Invalid installation capacity.");
         if (capacity == used) return image;
         // Only resize a session-owned copy; a selected prepared image stays immutable.
-        if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(image)), Path.GetFullPath(directory), StringComparison.OrdinalIgnoreCase))
+        if (preserveInput || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(image)), Path.GetFullPath(directory), StringComparison.OrdinalIgnoreCase))
         {
             var copy = Path.Combine(directory, "capacity-prepared.img");
             await RawImageStaging.ConvertAsync(image, copy, log, token);

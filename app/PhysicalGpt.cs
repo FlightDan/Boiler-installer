@@ -82,6 +82,31 @@ internal sealed class PhysicalGpt(byte[] table)
     {
         if(!entries.SequenceEqual(expected.entries))throw new IOException("On-disk GPT changed before append.");
     }
+    internal static PhysicalGpt ReadDisk(int diskNumber, NativeDiskInfo expectedDevice, Guid diskId)
+    {
+        using var handle = NativeMediaIo.OpenReadOnlyDisk(diskNumber);
+        if (NativeMediaDevice.Read(handle) != expectedDevice)
+            throw new IOException("Target disk identity changed after installation.");
+        using var stream = new FileStream(handle, FileAccess.Read, 4096, false);
+        return Read(stream, expectedDevice.Size, diskId);
+    }
+
+    internal void RequirePreserved(NativePartition[] preserved)
+    {
+        foreach (var part in preserved)
+        {
+            var type = Guid.Parse(part.Type);
+            var matches = Enumerable.Range(0, 128).Where(i => new Guid(entries.AsSpan(i * 128 + 16, 16)) == part.Id).ToArray();
+            if (matches.Length != 1) throw new IOException("Preserved partition is missing or duplicated in GPT.");
+            var entry = entries.AsSpan(matches[0] * 128, 128);
+            if (new Guid(entry[..16]) != type
+                || part.Offset < 0 || part.Size <= 0 || part.Offset % 512 != 0 || part.Size % 512 != 0
+                || BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]) != (ulong)(part.Offset / 512)
+                || BinaryPrimitives.ReadUInt64LittleEndian(entry[40..]) != (ulong)(part.Offset / 512 + part.Size / 512 - 1))
+                throw new IOException("Preserved partition type or range changed in GPT.");
+        }
+    }
+
     internal PreparedPartition ForFirmware(PreparedPartition partition)
     {
         var matches=Enumerable.Range(0,128).Where(i=>new Guid(entries.AsSpan(i*128+16,16))==partition.Id).ToArray();

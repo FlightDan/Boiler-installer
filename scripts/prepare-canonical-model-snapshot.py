@@ -13,7 +13,9 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from protocol.resource_pool import decoder, json_document, relative
+from protocol.model_catalog import verify_adaptation_catalog
 from scripts.resources.model_source import validate_model_index
+from scripts.trusted_git import read_commit_blobs, resolve_git_executable
 
 REPOSITORY='FlightDan/Boiler-adaptations'
 MEMBERS=('brands/onexplayer/oxp3/oxp3.toon','brands/onexplayer/x2-mini/x2-mini.toon')
@@ -22,7 +24,7 @@ def prepare(checkout,commit,output):
     if not re.fullmatch(r'[0-9a-f]{40}',commit): raise ValueError('Exact commit required')
     checkout=Path(checkout); output=Path(output)
     if output.exists(): raise ValueError('Use a fresh snapshot destination')
-    git_exe = os.environ.get('BOILER_GIT_EXE', 'git')
+    git_exe = resolve_git_executable()
     def git(*args): return subprocess.check_output([git_exe,'-C',str(checkout),*args],stderr=subprocess.PIPE)
     origin=git('remote','get-url','origin').decode().strip()
     if origin not in ('https://github.com/'+REPOSITORY,'https://github.com/'+REPOSITORY+'.git','git@github.com:'+REPOSITORY+'.git'):
@@ -34,18 +36,25 @@ def prepare(checkout,commit,output):
     if inventory.get('kind')!='CanonicalAdaptationSourceFiles' or inventory.get('schema_version')!=1 or not isinstance(inventory.get('files'),list):
         raise ValueError('Invalid canonical source inventory')
     seen=set()
+    ordered_entries=[]
     for entry in inventory['files']:
         if not isinstance(entry,dict) or set(entry)!={'path','size','sha256'}: raise ValueError('Invalid canonical source inventory member')
         member=relative(entry['path'])
         if member in seen or member=='model-source-files.json' or any(x.casefold() in ('.git','.local','.codex','.agents','.aws') for x in member.split('/')):
             raise ValueError('Duplicate or private canonical source member')
         seen.add(member)
-        raw=git('show',commit+':'+member)
-        if type(entry['size']) is not int or len(raw)!=entry['size'] or hashlib.sha256(raw).hexdigest()!=entry['sha256']:
+        ordered_entries.append((member,entry))
+    blobs=read_commit_blobs(checkout,commit,[member for member,_ in ordered_entries],git_exe=git_exe)
+    for member,entry in ordered_entries:
+        raw=blobs[member]
+        digest=hashlib.sha256(raw).hexdigest()
+        if type(entry['size']) is not int or len(raw)!=entry['size'] or digest!=entry['sha256']:
             raise ValueError('Canonical source inventory differs: '+member)
         path='adaptations/'+member; contents[path]=raw
-        rows.append(dict(path=path,size=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
-    indexed=validate_model_index({name.removeprefix('adaptations/'):raw for name,raw in contents.items()},toon)
+        rows.append(dict(path=path,size=len(raw),sha256=digest))
+    canonical={name.removeprefix('adaptations/'):raw for name,raw in contents.items()}
+    indexed=validate_model_index(canonical,toon)
+    verify_adaptation_catalog(canonical, toon, {'repository':REPOSITORY,'commit':commit,'subtree':''}, source_members=seen)
     if not indexed and not set(MEMBERS)<=seen: raise ValueError('Canonical model TOON missing from source inventory')
     for member in (() if indexed else MEMBERS):
         raw=contents['adaptations/'+member]

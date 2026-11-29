@@ -10,12 +10,13 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import stat
 
-from .engine import Engine, MaintenanceError
+from .engine import Engine, MaintenanceError, _runtime_bytes
 from .keyboard_runtime.vendor.transactions import Store
 from .keyboard_runtime.vendor import split_lock as canonical
 from . import ssd_boot as boot
@@ -27,17 +28,47 @@ HASH = re.compile(r'[0-9a-f]{64}\Z')
 # all other evidence stay under the narrower limit below.
 LEGACY_SHARED_LIMIT = 512 * 1024 * 1024
 LEGACY_SLOT_LIMIT = 128 * 1024 * 1024
-SPLIT_LOCK_SHA256 = '1eb270c5ac1151422b26d0233ee68b52155042b316c26a6e932bcbd4e8abc694'
-LICENSE_SHA256 = '1959942e9e263938024cbd4d8c63bba342647877777dd48056c467672dcb915a'
+
+
+def _load_split_lock_digests() -> tuple[str, str]:
+    public_lock = json.loads(_runtime_bytes('maintenance/keyboard_runtime/public-source-lock.json'))
+    split_sha = next(
+        row['sha256'] for row in public_lock['files']
+        if row['path'] == 'payload/legacy/maintenance/app/oxp3_maintenance/split_lock.py'
+    )
+    try:
+        provider_raw = _runtime_bytes('components/oxp3_efi_provider.lock.json')
+    except FileNotFoundError:
+        mit_raw = _runtime_bytes('adaptations/common/scripts/licenses/upstream-fixes-MIT.txt')
+        license_sha = hashlib.sha256(mit_raw).hexdigest()
+    else:
+        provider_lock = json.loads(provider_raw)
+        license_sha = next(
+            row['sha256'] for row in provider_lock['files']
+            if row['path'] == 'payload/legacy/components/split-lock/UPSTREAM_LICENSE'
+        )
+    return split_sha, license_sha
+
+
+SPLIT_LOCK_SHA256, LICENSE_SHA256 = _load_split_lock_digests()
 DROPIN = 'etc/default/grub.d/oxp3-splitlock.cfg'
 LICENSE = 'usr/share/licenses/oxp3-split-lock/UPSTREAM_LICENSE'
 COMPANIONS = (DROPIN, LICENSE)
 
 
+_VERIFIED_CANONICAL = None
+
+
 def _canonical():
-    with boot._file(Path(canonical.__file__)) as (stream, info):
+    global _VERIFIED_CANONICAL
+    path = Path(canonical.__file__)
+    with boot._file(path) as (stream, info):
+        stamp = (str(path.resolve()), info.st_size, info.st_mtime_ns, info.st_ino, SPLIT_LOCK_SHA256)
+        if _VERIFIED_CANONICAL == stamp:
+            return canonical
         if info.st_size > 65536 or hashlib.sha256(stream.read(65537)).hexdigest() != SPLIT_LOCK_SHA256:
             raise MaintenanceError('Canonical split-lock renderer differs from its fixed source lock')
+        _VERIFIED_CANONICAL = stamp
     return canonical
 
 

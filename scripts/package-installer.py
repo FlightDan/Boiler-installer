@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from protocol.manifest import confined, verify_file, relative_path
+from scripts.trusted_git import read_commit_blobs, resolve_git_executable
 
 
 def digest(path):
@@ -134,18 +135,19 @@ def local_model_package_files(root, *, local_test=False):
     return files
 
 
-def model_catalog_package_files(root, source_files=None):
+def model_catalog_package_files(root, source_files=None, *, verified_committed=None):
     """Freeze the entire checked display snapshot inside the public whitelist."""
-    from protocol.model_catalog import read_lock, snapshot_records
+    from protocol.model_catalog import verify_catalog_files
     root=Path(root).resolve()
     if source_files is None:
         policy=json.loads((root/'scripts/source-files.json').read_bytes())
         source_files=set(policy.get('files',[]))
-    snapshot_records(root)
-    lock=read_lock(root)
+    lock=verify_catalog_files(root)
     names=['components/model-catalog/lock.json',*('adaptations/'+entry['path'] for entry in lock['files'])]
     if not set(names)<=set(source_files):
         raise ValueError('Pinned model snapshot is outside the reviewed source whitelist')
+    if verified_committed is not None and set(names)<=set(verified_committed):
+        return {name:dict(path=name,size=verified_committed[name]['size'],sha256=verified_committed[name]['sha256']) for name in names}
     return {name:dict(path=name,size=confined(root,name).stat().st_size,sha256=digest(confined(root,name))) for name in names}
 
 
@@ -154,37 +156,40 @@ def package(root, output, source_commit, configuration='Release', *, local_test=
     root=Path(root).resolve();output=Path(output).resolve()
     if output.exists() or output.with_suffix(output.suffix+'.partial').exists():raise ValueError('Package destination already exists')
     whitelist=json.loads((root/'scripts/source-files.json').read_text(encoding='utf-8'))
+    git_exe=resolve_git_executable()
     def git(*args):
-        return subprocess.check_output([os.environ.get('BOILER_GIT_EXE', 'git'),'-C',str(root),*args])
+        return subprocess.check_output([git_exe,'-C',str(root),*args])
     if git('rev-parse','HEAD').decode().strip()!=source_commit:
         raise ValueError('Package must be built from the specified independent public checkout')
     tracked=set(git('ls-tree','-r','--name-only',source_commit).decode().splitlines())
     if tracked!=set(whitelist['files']):raise ValueError('Committed source differs from reviewed whitelist')
+    committed_blobs=read_commit_blobs(root,source_commit,whitelist['files'],git_exe=git_exe,require_exact_tree=True)
     committed={}
     for name in whitelist['files']:
-        content=git('show',source_commit+':'+name)
+        content=committed_blobs[name]
         committed[name]={'size':len(content),'sha256':hashlib.sha256(content).hexdigest()}
-        if committed[name]['sha256']!=digest(confined(root,name)):
+        disk_file=confined(root,name)
+        if disk_file.stat().st_size!=committed[name]['size'] or committed[name]['sha256']!=digest(disk_file):
             raise ValueError('Working source differs from public source commit: '+name)
-    catalog_files=model_catalog_package_files(root,set(committed))
+    catalog_files=model_catalog_package_files(root,set(committed),verified_committed=committed)
     records={}
-    def add(name, expected=None):
+    def add(name, expected=None, *, already_verified=False):
         relative_path(name);p=confined(root,name)
         if not p.is_file():raise ValueError('Missing package input: '+name)
-        if expected:verify_file(p,expected)
+        if expected and not already_verified:verify_file(p,expected)
         entry={'path':name,'size':expected['size'] if expected else p.stat().st_size,'sha256':expected['sha256'] if expected else digest(p)}
         if name in records and records[name]!=entry:raise ValueError('Conflicting package inventory')
         records[name]=entry
     # Public runtime source and only necessary product scripts, never a workspace walk.
     for name in whitelist['files']:
         if name.startswith(('guest/','components/','maintenance/','protocol/','schemas/','scripts/','licenses/','docs/')) or name in ('LICENSE','THIRD_PARTY_NOTICES.md','README.md'):
-            add(name,committed[name])
+            add(name,committed[name],already_verified=True)
     # Shared SSD policy provenance and license are fixed runtime inputs, not model packages.
-    for name in ('adaptations/common/ssd/GM7_POLICY.md',
+    for name in ('adaptations/common/ssd/acer/gm7/GM7_POLICY.md',
                  'adaptations/common/scripts/licenses/upstream-fixes-MIT.txt'):
         if name not in committed: raise ValueError('Missing shared SSD runtime source: '+name)
-        add(name, committed[name])
-    for name,entry in catalog_files.items(): add(name,entry)
+        add(name, committed[name], already_verified=True)
+    for name,entry in catalog_files.items(): add(name,entry,already_verified=True)
     # The Windows brand-package importer uses the same pinned TOON decoder
     # as the retained maintenance runtime.
     from protocol.resource_pool import decoder
@@ -193,7 +198,7 @@ def package(root, output, source_commit, configuration='Release', *, local_test=
     parser_names=['adaptations/toon-parser-lock.json', *('adaptations/vendor/'+entry['path'] for entry in parser_lock['files'])]
     for name in parser_names:
         if name not in committed: raise ValueError('Missing TOON decoder runtime source: '+name)
-        add(name,committed[name])
+        add(name,committed[name],already_verified=True)
     lock=json.loads((root/'scripts/runtime-dependencies.lock.json').read_text(encoding='utf-8'))
     groups=set(lock['profiles']['runtime'])
     for archive in lock['archives']:
@@ -227,7 +232,9 @@ def package(root, output, source_commit, configuration='Release', *, local_test=
     # The runtime component must reflect the exact final sources in this package.
     for entry in integration['components']['core:maintenance']['component']['files']:
         relative=entry['source'].removeprefix('maintenance-runtime/')
-        if relative in committed: verify_file(root/relative,entry)
+        if relative in committed:
+            if entry['size']!=committed[relative]['size'] or entry['sha256']!=committed[relative]['sha256']:
+                raise ValueError('File hash mismatch: '+relative)
         elif relative.startswith(('maintenance/','protocol/','components/','adaptations/')):
             raise ValueError('Runtime source missing from public whitelist: '+relative)
     add('BoilerInstaller.exe')

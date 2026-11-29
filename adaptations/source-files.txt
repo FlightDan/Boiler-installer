@@ -153,6 +153,7 @@ brands/onexplayer/x2-mini/scripts/desktop-hdr/launch.sh
 brands/onexplayer/x2-mini/scripts/desktop-hdr/x2mini_device.py
 brands/onexplayer/x2-mini/scripts/integration.py
 common-device-source-index.json
+common/audio/realtek/alc245/speaker-route/component.json
 common/audio/realtek/alc245/speaker-route/final/speaker_route.py
 common/audio/realtek/alc245/speaker-route/licenses/AGPL-3.0.txt
 common/audio/realtek/alc245/speaker-route/licenses/MIT.txt
@@ -167,6 +168,19 @@ common/audio/realtek/alc245/speaker-route/sources/oxp3-speaker-resume.service
 common/audio/realtek/alc245/speaker-route/sources/oxp3-speaker-route.service
 common/audio/realtek/alc245/speaker-route/sources/speaker_route.py
 common/audio/realtek/alc245/speaker-route/transforms/speaker_model_advisory.py
+common/catalog-options/bluetooth-intel/component.json
+common/catalog-options/bluetooth-mediatek/component.json
+common/catalog-options/bluetooth-realtek/component.json
+common/catalog-options/core-decky/component.json
+common/catalog-options/core-maintenance/component.json
+common/catalog-options/cpufreq-amd/component.json
+common/catalog-options/cpufreq-intel/component.json
+common/catalog-options/microcode-amd/component.json
+common/catalog-options/microcode-intel/component.json
+common/catalog-options/ssd-gm7-boot-repair/component.json
+common/catalog-options/wifi-intel/component.json
+common/catalog-options/wifi-mediatek/component.json
+common/catalog-options/wifi-realtek/component.json
 common/components.md
 common/fingerprint/bridge/index.js
 common/fingerprint/bridge/main.py
@@ -193,6 +207,7 @@ common/fingerprint/upstream/rollup.config.js
 common/fingerprint/upstream/src/index.tsx
 common/fingerprint/upstream/tsconfig.json
 common/gpu/intel/xe/xevmafix-724/SOURCE_NOTICES.md
+common/gpu/intel/xe/xevmafix-724/component.json
 common/gpu/intel/xe/xevmafix-724/final/load.py
 common/gpu/intel/xe/xevmafix-724/licenses/AGPL-3.0.txt
 common/gpu/intel/xe/xevmafix-724/licenses/GPL-2.0.txt
@@ -214,6 +229,7 @@ common/gpu/intel/xe/xevmafix-724/sources/module-lock.json
 common/gpu/intel/xe/xevmafix-724/sources/xevmafix.c
 common/gpu/intel/xe/xevmafix-724/transforms/xevma_model_advisory.py
 common/network/intel/be201/build-recipe.json
+common/network/intel/be201/component.json
 common/network/intel/be201/input-map.json
 common/network/intel/be201/inputs/ibt-00a0-0291-iml.sfi
 common/network/intel/be201/inputs/ibt-00a0-0291-pci.ddc
@@ -269,6 +285,7 @@ common/scripts/windows-reboot/rollup.config.js
 common/scripts/windows-reboot/src/index.tsx
 common/scripts/windows-reboot/tsconfig.json
 common/scripts/windows_reboot.py
+common/sensors/bosch/bmi260/gyro/component.json
 common/sensors/bosch/bmi260/gyro/licenses/GPL-2.0.txt
 common/sensors/bosch/bmi260/gyro/licenses/InputPlumber-LICENSE
 common/sensors/bosch/bmi260/gyro/licenses/MIT.txt
@@ -288,6 +305,7 @@ common/ssd/acer/gm7/GM7_POLICY.md
 common/ssd/acer/gm7/components.toon
 common/xevma/kmod_transform.py
 current-source-lock.json
+device.json
 devices/onexplayer/oxp3.toon
 devices/onexplayer/x2-mini.toon
 docs/ADAPTATIONS.md
@@ -300,7 +318,9 @@ docs/REGISTRY.md
 docs/RELEASE_0.1.0-layout.1.md
 docs/TOON.en.md
 docs/TOON.md
+docs/component-catalog.md
 fingerprint-source-lock.json
+index.json
 licenses/GPL-2.0.txt
 licenses/license-inventory.json
 metadata/build-inputs/retained-build-inputs.json
@@ -681,6 +701,7 @@ scripts/check-consolidation.py
 scripts/common-device-sources.py
 scripts/derive-legacy-maintenance.py
 scripts/fingerprint_provenance.py
+scripts/generate-component-catalog.py
 scripts/model-identity.py
 scripts/prepare-current-inputs.py
 scripts/prepare-fingerprint.py
@@ -694,6 +715,7 @@ tests/fixtures/model-identity-aea9ee/oxp3.json
 tests/fixtures/model-identity-aea9ee/x2-mini.json
 tests/test_adaptations.py
 tests/test_common_device_sources.py
+tests/test_component_catalog.py
 tests/test_consolidation.py
 tests/test_fingerprint_overlay.py
 tests/test_fingerprint_providers.py

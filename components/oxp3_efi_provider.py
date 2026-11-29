@@ -9,6 +9,27 @@ import json
 import sys
 from pathlib import Path
 
+_LOCK_CACHE = {}
+
+
+def _read_lock(lock_file):
+    lock_file = Path(lock_file)
+    if lock_file.is_symlink() or not lock_file.is_file():
+        raise ValueError('Missing fixed OXP3 provider source or trusted lock')
+    st = lock_file.stat()
+    key = (str(lock_file.resolve()), st.st_size, st.st_mtime_ns)
+    cached = _LOCK_CACHE.get(key)
+    if cached is not None:
+        return cached
+    raw = lock_file.read_bytes()
+    lock = json.loads(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    files = lock.get('files')
+    names = frozenset(row['path'] for row in files if isinstance(row, dict) and isinstance(row.get('path'), str)) if isinstance(files, list) else frozenset()
+    entry = (lock, digest, names)
+    _LOCK_CACHE[key] = entry
+    return entry
+
 
 def verify(package, lock_file):
     return _verify(package, lock_file, 'FixedOxp3EfiProviderSourceLock')
@@ -26,7 +47,8 @@ def _recovery_lock(manifest, lock_file):
         lock_file = lock_file.with_name(lock_file.name.replace('.lock.json', suffix))
     if lock_file.is_symlink() or not lock_file.is_file():
         raise ValueError('The embedded recovery provider lock is missing')
-    if json.loads(lock_file.read_bytes())['provenance'].get('embedded_recovery') != contract:
+    lock, _, _ = _read_lock(lock_file)
+    if lock['provenance'].get('embedded_recovery') != contract:
         raise ValueError('The embedded recovery provider contract differs from its installed lock')
     return lock_file
 
@@ -35,7 +57,7 @@ def _verify(package, lock_file, kind):
     package, lock_file = Path(package), Path(lock_file)
     if package.is_symlink() or not package.is_dir() or lock_file.is_symlink() or not lock_file.is_file():
         raise ValueError('Missing fixed OXP3 provider source or trusted lock')
-    lock = json.loads(lock_file.read_bytes())
+    lock, lock_sha256, _ = _read_lock(lock_file)
     if (lock.get('schema') != 1 or lock.get('kind') != kind
             or lock.get('public_commit') != '72f864e0498c10366493c74608c5ffed62cc99ca'
             or not isinstance(lock.get('files'), list)):
@@ -78,4 +100,4 @@ def _verify(package, lock_file, kind):
     # Its neighboring legacy maintenance modules are never an import search root.
     if any(Path(entry or '.').resolve() == adoption_dir.resolve() for entry in sys.path):
         raise ValueError('Unsafe provider decoder import search path')
-    return hashlib.sha256(lock_file.read_bytes()).hexdigest()
+    return lock_sha256

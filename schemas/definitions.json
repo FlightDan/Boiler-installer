@@ -21,7 +21,8 @@
       "type":"object","additionalProperties":false,
       "properties": {
         "architectures":{"$ref":"#/$defs/stringList"},"os_ids":{"$ref":"#/$defs/stringList"},
-        "device_ids":{"$ref":"#/$defs/stringList"},"os_versions":{"$ref":"#/$defs/stringList"},"kernels":{"$ref":"#/$defs/stringList"}
+        "device_ids":{"$ref":"#/$defs/stringList"},"os_versions":{"$ref":"#/$defs/stringList"},
+        "os_builds":{"$ref":"#/$defs/stringList"},"kernels":{"$ref":"#/$defs/stringList"}
       }
     },
     "stringList":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}},

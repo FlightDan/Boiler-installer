@@ -117,6 +117,7 @@ public partial class MainWindow : Window
         RefreshBootPrerequisites();
         ShowBoilerHome();
         Closing += (_, _) => sourceInspection?.Cancel();
+        Closed += (_, _) => ReleaseStagedSources();
     }
     private void RefreshRecentTaskText()
     {
@@ -169,7 +170,8 @@ public partial class MainWindow : Window
                 physicalInstallation, Upgrade310.IsChecked == true, step == 3 ? bootPanel.Selection : null,
                 optionsPanel.InitialDeckPassword, bootPanel.MakeDefaultBoot, installMode, CurrentSourceDigest,
                 OfficialSource: Upgrade310.IsChecked == true && installMode != "imported" && UsePrepared.IsChecked != true ? CurrentOfficialSourceBinding : null,
-                UseVirtualizationAcceleration: ReviewAcceleration.IsChecked == true);
+                UseVirtualizationAcceleration: ReviewAcceleration.IsChecked == true,
+                ReviewedSource: CurrentReviewedSourceBinding);
         }
     }
     private void ShowStep(int value)
@@ -316,8 +318,7 @@ public partial class MainWindow : Window
         if (InstallerWorkspace.LoadError != null) WorkspaceNote.Text = PartitionInventory.L("无法读取之前的工作目录，已使用默认目录；请重新选择。", "The saved workspace could not be loaded. Using the default; choose a folder again.");
         try {
             var available = MediaSpace.Available(Directory.Exists(InstallerWorkspace.DirectoryPath) ? InstallerWorkspace.DirectoryPath : Path.GetPathRoot(InstallerWorkspace.DirectoryPath)!);
-            var estimate = installMode == "imported" ? BoilerImage.WorkspaceBudget(ImagePath.Text, physicalInstallation)
-                : MediaSpace.InstallationBudget(physicalInstallation, UsePrepared.IsChecked == true);
+            var estimate = CurrentWorkspaceRequirement();
             var rehearsalNote = physicalInstallation ? "" : InstallerI18n.L("（含 80 GiB 演练盘）", " (includes an 80 GiB rehearsal disk)");
             SpaceText.Text = InstallerI18n.Format($"可用 {available / 1073741824d:F1} GiB · 本次最低可用空间 {estimate / 1073741824d:F1} GiB{rehearsalNote}；每阶段会再次核对实际需求。", $"Available {available / 1073741824d:F1} GiB · Minimum free space for this run: {estimate / 1073741824d:F1} GiB{rehearsalNote}; actual needs are checked at each stage.");
             if (unknownExpandedSize) SpaceText.Text = InstallerI18n.Format($"可用 {available / 1073741824d:F1} GiB · 基础工作空间 {estimate / 1073741824d:F1} GiB；不含 BZ2 展开与安装副本的全部空间。", $"Available {available / 1073741824d:F1} GiB · Base workspace {estimate / 1073741824d:F1} GiB; excludes the full space for BZ2 expansion and installation copies.");
@@ -329,21 +330,26 @@ public partial class MainWindow : Window
         var dialog = new OpenFolderDialog { Title = PartitionInventory.L("选择工作空间", "Choose workspace"), InitialDirectory = InstallerWorkspace.DirectoryPath };
         if (dialog.ShowDialog(this) != true) return;
         try {
+            var oldWorkspace = InstallerWorkspace.DirectoryPath;
             InstallerWorkspace.Select(dialog.FolderName);
+            if (string.Equals(oldWorkspace, InstallerWorkspace.DirectoryPath, StringComparison.OrdinalIgnoreCase)) return;
+            ResetWorkspaceSources(oldWorkspace);
             session = null; recent = InstallationController.Latest();
             RecentPanel.Visibility = recent == null ? Visibility.Collapsed : Visibility.Visible;
             RecentText.Text = recent == null ? "" : PartitionInventory.L("所选工作空间中有任务记录。", "Task records are available in this workspace.");
             if (UsePrepared.IsChecked == true) ImagePath.Clear();
             downloadPanel.RefreshWorkspace();
             officialDownloadPanel.RefreshWorkspace();
-            ResetOfficialSourceInspection();
             UpdateRecovery(); ConfigurationChanged(); ValidationMessage.Text = "";
         } catch (Exception error) { ValidationMessage.Text = error.Message; }
         RefreshWorkspace();
     }
     private void ConfigureLanguagePicker(ComboBox picker)
     {
+        picker.Style = (Style)FindResource("SourceDropdown");
+        picker.MinHeight = 48;
         picker.MinWidth = 116;
+        ScrollViewer.SetPanningMode(picker, PanningMode.VerticalOnly);
         picker.SelectedValuePath = nameof(FrameworkElement.Tag);
         foreach (var option in InstallerI18n.Languages)
             picker.Items.Add(new ComboBoxItem { Tag = option.Tag, Content = option.Name });
@@ -548,17 +554,11 @@ public partial class MainWindow : Window
         var shortWindow = height < 480;
         PageSubtitle.Visibility = shortWindow ? Visibility.Collapsed : Visibility.Visible;
         SidebarColumn.Width = new GridLength(compact ? 152 : 216);
-        SidebarBody.Margin = shortSidebar ? new Thickness(12,0,12,0)
-            : compact ? new Thickness(12,16,12,12) : new Thickness(24,32,24,24);
-        var sidebarHeader = SidebarBody.Children.OfType<StackPanel>().FirstOrDefault(child => Grid.GetRow(child) == 0);
-        if (sidebarHeader?.Children.Count >= 3)
-        {
-            var secondaryHeaderVisibility = shortSidebar ? Visibility.Collapsed : Visibility.Visible;
-            if (sidebarHeader.Children[1] is FrameworkElement subtitle) subtitle.Visibility = secondaryHeaderVisibility;
-            if (sidebarHeader.Children[2] is FrameworkElement releaseVersion) releaseVersion.Visibility = secondaryHeaderVisibility;
-        }
-        SidebarTitle.FontSize = compact ? 20 : 24;
-        SidebarLogo.Width = SidebarLogo.Height = compact ? 28 : 36;
+        SidebarBody.Margin = shortSidebar ? new Thickness(12,8,12,0)
+            : compact ? new Thickness(12,16,12,12) : new Thickness(20,26,20,16);
+        SidebarMetadata.Visibility = shortSidebar ? Visibility.Collapsed : Visibility.Visible;
+        SidebarTitle.FontSize = compact ? 16 : 18;
+        SidebarLogo.Width = SidebarLogo.Height = compact ? 24 : 28;
         MainContent.Margin = shortWindow ? new Thickness(12,8,12,8) : compact ? new Thickness(16,16,16,16) : new Thickness(40,32,32,32);
         PageTitle.FontSize = shortWindow ? 20 : compact ? 22 : 28;
         UpdateSourceFooterHintVisibility();

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_URL = 'https://github.com/FlightDan/Boiler-installer.git'
 sys.path.insert(0, str(ROOT))
 from protocol.manifest import relative_path
+from scripts.trusted_git import resolve_git_executable
 
 _PACKAGER_SPEC = importlib.util.spec_from_file_location('boiler_installer_packager', ROOT / 'scripts/package-installer.py')
 if _PACKAGER_SPEC is None or _PACKAGER_SPEC.loader is None:
@@ -58,8 +59,10 @@ def assert_public_checkout(root: Path, source_commit: str) -> None:
     if not re.fullmatch(r'[0-9a-f]{40}', source_commit):
         raise ValueError('An exact lowercase public source commit is required')
 
+    git_exe = resolve_git_executable()
+
     def git(*args: str) -> str:
-        return subprocess.check_output([os.environ.get('BOILER_GIT_EXE', 'git'), '-C', str(root), *args], stderr=subprocess.PIPE).decode().strip()
+        return subprocess.check_output([git_exe, '-C', str(root), *args], stderr=subprocess.PIPE).decode().strip()
 
     if Path(git('rev-parse', '--show-toplevel')).resolve() != root:
         raise ValueError('Release packaging requires an independent public checkout rooted at --root')
@@ -169,6 +172,17 @@ def verify_slim_archive(archive_path: Path, *, source_commit: str | None = None,
                          or (name.startswith('adaptations/brands/') and name.endswith('/manifest.json'))]
         if not catalog_files:
             raise ValueError('Slim installer must retain its pinned model catalog display snapshot')
+        catalog_lock = json.loads(bundle.read(items['components/model-catalog/lock.json']))
+        if catalog_lock.get('schema_version') == 2:
+            catalog_files = []
+            for member in catalog_lock['files']:
+                name = 'adaptations/' + member['path']
+                record = records.get(name)
+                if record is None or (record['size'], record['sha256']) != (member['size'], member['sha256']):
+                    raise ValueError('Slim installer catalog member differs from its pinned source: ' + name)
+                catalog_files.append(name)
+            if not {'adaptations/index.json', 'adaptations/device.json'} <= set(catalog_files):
+                raise ValueError('Slim installer lacks the pinned adaptation catalog and device registry')
         integration = json.loads(bundle.read(items['cache/integration/manifest.json']))
         if 'local_test_models' in integration:
             raise ValueError('Slim installer integration metadata declares local-test model assets')

@@ -231,7 +231,7 @@ class ModelUITests(unittest.TestCase):
         self.assertEqual(ui.run(), 0)
         self.assertEqual(backend.calls, [('list', '--offline')])
         self.assertEqual([row[0] for row in dialog.menu_rows[0][1]],
-                         ['device:oxp3','device:x2-mini','installed-models','ssd','feedback','language'])
+                         ['device:oxp3','device:x2-mini','installed-models','ssd','homebrew','feedback','language'])
 
     def test_offline_unlisted_installed_model_is_accessible_from_text_menu(self):
         class InstalledBackend(FakeBackend):

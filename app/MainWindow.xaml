@@ -29,35 +29,109 @@
   <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="16"/><Setter Property="Margin" Value="0,0,0,12"/><Setter Property="BorderBrush" Value="#DFE6F0"/><Setter Property="BorderThickness" Value="1"/></Style>
   <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="#61728A"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="23"/></Style>
   <Style x:Key="Title" TargetType="TextBlock"><Setter Property="FontSize" Value="19"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,10"/></Style>
+  <SolidColorBrush x:Key="SidebarText" Color="#CDD9E8"/>
+  <SolidColorBrush x:Key="SidebarSecondaryText" Color="#A5B6CC"/>
+  <SolidColorBrush x:Key="SidebarSelection" Color="#223D5A"/>
+  <SolidColorBrush x:Key="SidebarAccent" Color="#94C5FF"/>
+  <Style x:Key="StepNumber" TargetType="TextBlock">
+   <Setter Property="DockPanel.Dock" Value="Left"/>
+   <Setter Property="Width" Value="20"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="FontSize" Value="11"/>
+   <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+   <Setter Property="Foreground" Value="{StaticResource SidebarSecondaryText}"/>
+  </Style>
+  <Style x:Key="StepLabel" TargetType="TextBlock">
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="Foreground" Value="{StaticResource SidebarText}"/>
+  </Style>
   <Style x:Key="StepLink" TargetType="Button">
-   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="6,10"/><Setter Property="Margin" Value="0,0,0,4"/><Setter Property="MinHeight" Value="48"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="StepBorder" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="StepBorder" Property="Background" Value="#253F5F"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="StepBorder" Property="Background" Value="#253F5F"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="Foreground" Value="{StaticResource SidebarText}"/>
+   <Setter Property="Padding" Value="12,6,6,6"/>
+   <Setter Property="Margin" Value="0,0,0,2"/>
+   <Setter Property="MinHeight" Value="48"/>
+   <Setter Property="FontSize" Value="14"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Grid Background="Transparent">
+     <Border Background="{TemplateBinding Background}" CornerRadius="9"/>
+     <Border x:Name="Interaction" CornerRadius="9" IsHitTestVisible="False"/>
+     <Border Width="3" Height="17" Margin="4,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+             CornerRadius="1.5" Background="{TemplateBinding BorderBrush}" IsHitTestVisible="False"/>
+     <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+     <Border x:Name="StepFocus" CornerRadius="9" BorderThickness="1" BorderBrush="{StaticResource SidebarAccent}"
+             Visibility="Collapsed" IsHitTestVisible="False"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Interaction" Property="Background" Value="#13C5DDFF"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Interaction" Property="Background" Value="#26C5DDFF"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="StepFocus" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Interaction" Property="Background" Value="Transparent"/><Setter Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
   </Style>
  </Window.Resources>
  <Grid x:Name="WindowRoot" Background="#F4F6FA">
  <Grid x:Name="WizardShell">
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="216"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-  <Border x:Name="SidebarPanel" Background="#122944"><Grid x:Name="SidebarBody" Margin="24,32,24,24"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <StackPanel><StackPanel Orientation="Horizontal"><Image x:Name="SidebarLogo" Source="Assets/boiler-logo.png" Width="36" Height="36" Margin="0,0,10,0" Stretch="Uniform"/><TextBlock x:Name="SidebarTitle" Text="Boiler&#x0a;Installer" FontSize="24" FontWeight="SemiBold" Foreground="White"/></StackPanel><TextBlock TextWrapping="Wrap" x:Name="SidebarSubtitle" Text="SteamOS 安装助手" Foreground="#B4C6DC" Margin="0,12,0,6"/><TextBlock Text="{x:Static local:ReleaseInfo.DisplayVersion}" Foreground="#B4C6DC" FontSize="12" Margin="0,0,0,16"/></StackPanel>
+  <Border x:Name="SidebarPanel" Background="#12243B" TextElement.FontFamily="Segoe UI, Microsoft YaHei UI"
+          TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+   <Grid x:Name="SidebarBody" Margin="20,26,20,16">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <StackPanel Margin="0,0,0,12">
+    <DockPanel>
+     <Image x:Name="SidebarLogo" DockPanel.Dock="Left" Source="Assets/boiler-logo.png" Width="28" Height="28"
+            Margin="0,0,8,0" Stretch="Uniform" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+     <TextBlock x:Name="SidebarTitle" Text="Boiler Installer" FontSize="18" FontWeight="SemiBold"
+                Foreground="White" TextWrapping="Wrap" VerticalAlignment="Center"/>
+    </DockPanel>
+    <WrapPanel x:Name="SidebarMetadata" Margin="0,6,0,0">
+     <TextBlock x:Name="SidebarSubtitle" Text="SteamOS 安装助手" Foreground="{StaticResource SidebarText}" FontSize="12" Margin="0,0,8,0"/>
+     <TextBlock Text="{x:Static local:ReleaseInfo.DisplayVersion}" Foreground="{StaticResource SidebarSecondaryText}" FontSize="12"/>
+    </WrapPanel>
+   </StackPanel>
    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly"><StackPanel>
-    <Button x:Name="TargetTab" Tag="0" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavTarget" Text="01   安装位置" Foreground="White"/></Button>
-    <Button x:Name="AdaptationTab" Tag="8" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavAdaptation" Text="01   设备适配" Foreground="#94A9C3"/></Button>
-    <Button x:Name="SourceTab" Tag="1" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavSource" Text="02   准备系统" Foreground="#94A9C3"/></Button>
+    <Button x:Name="TargetTab" Tag="0" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavTarget}">
+     <DockPanel><TextBlock x:Name="TargetStepNumber" Text="02" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavTarget" Text="安装位置" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
+    <Button x:Name="AdaptationTab" Tag="8" Click="NavigateStep" Style="{StaticResource StepLink}">
+     <TextBlock x:Name="NavAdaptation" Text="设备适配" Style="{StaticResource StepLabel}"/>
+    </Button>
+    <Button x:Name="SourceTab" Tag="1" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavSource}">
+     <DockPanel><TextBlock x:Name="SourceStepNumber" Text="01" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavSource" Text="系统来源" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
     <StackPanel x:Name="SourceSubitems" Visibility="Collapsed" Margin="16,0,0,4">
-     <Button x:Name="RecoverySourceTab" Tag="0" Click="NavigateSourceSection" Style="{StaticResource StepLink}"><TextBlock x:Name="NavRecoverySource" Text="恢复镜像" TextWrapping="Wrap" Foreground="#B4C6DC"/></Button>
-     <Button x:Name="OfficialSourceTab" Tag="1" Click="NavigateSourceSection" Style="{StaticResource StepLink}"><TextBlock x:Name="NavOfficialSource" Text="3.10 镜像" TextWrapping="Wrap" Foreground="#B4C6DC"/></Button>
+     <Button x:Name="RecoverySourceTab" Tag="0" Click="NavigateSourceSection" Style="{StaticResource StepLink}"><TextBlock x:Name="NavRecoverySource" Text="恢复镜像" Style="{StaticResource StepLabel}"/></Button>
+     <Button x:Name="OfficialSourceTab" Tag="1" Click="NavigateSourceSection" Style="{StaticResource StepLink}"><TextBlock x:Name="NavOfficialSource" Text="3.10 镜像" Style="{StaticResource StepLabel}"/></Button>
     </StackPanel>
-    <Button x:Name="ContentTab" Tag="2" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavContent" Text="03   选择安装内容" Foreground="#94A9C3"/></Button>
-     <Button x:Name="StorageTab" Tag="7" Click="NavigateStep" Visibility="Collapsed" IsEnabled="False" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavStorage" Text="04   挂载分区" Foreground="#94A9C3"/></Button>
-    <Button x:Name="ReviewTab" Tag="3" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavReview" Text="04   确认方案" Foreground="#94A9C3"/></Button>
-    <Button x:Name="BootTab" Tag="4" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavBoot" Text="05   启动器安装" Foreground="#94A9C3"/></Button>
-    <Button x:Name="ProgressTab" Tag="5" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavProgress" Text="06   安装进度" Foreground="#94A9C3"/></Button>
-    <Button x:Name="ResultTab" Tag="6" Click="NavigateStep" Style="{StaticResource StepLink}"><TextBlock TextWrapping="Wrap" x:Name="NavResult" Text="07   完成" Foreground="#94A9C3"/></Button>
+    <Button x:Name="ContentTab" Tag="2" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavContent}">
+     <DockPanel><TextBlock x:Name="ContentStepNumber" Text="03" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavContent" Text="安装选项" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
+    <Button x:Name="StorageTab" Tag="7" Click="NavigateStep" Visibility="Collapsed" IsEnabled="False" Style="{StaticResource StepLink}">
+     <TextBlock x:Name="NavStorage" Text="挂载分区" Style="{StaticResource StepLabel}"/>
+    </Button>
+    <Button x:Name="ReviewTab" Tag="3" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavReview}">
+     <DockPanel><TextBlock x:Name="ReviewStepNumber" Text="05" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavReview" Text="确认方案" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
+    <Button x:Name="BootTab" Tag="4" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavBoot}">
+     <DockPanel><TextBlock x:Name="BootStepNumber" Text="04" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavBoot" Text="启动设置" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
+    <Button x:Name="ProgressTab" Tag="5" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavProgress}">
+     <DockPanel><TextBlock x:Name="ProgressStepNumber" Text="06" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavProgress" Text="安装进度" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
+    <Button x:Name="ResultTab" Tag="6" Click="NavigateStep" Style="{StaticResource StepLink}" AutomationProperties.Name="{Binding Text, ElementName=NavResult}">
+     <DockPanel><TextBlock x:Name="ResultStepNumber" Text="07" Style="{StaticResource StepNumber}"/><TextBlock x:Name="NavResult" Text="安装结果" Style="{StaticResource StepLabel}"/></DockPanel>
+    </Button>
    </StackPanel></ScrollViewer>
-   <StackPanel Grid.Row="2">
-    <Button x:Name="FeedbackButton" Content="反馈…" Click="OpenFeedback" HorizontalAlignment="Stretch" Margin="0,0,0,8" MinHeight="48" Padding="8,6" Background="#253F5F" Foreground="White"/>
-    <Button x:Name="BackHomeButton" Content="返回安装方式" Click="BackToBoilerHome" HorizontalAlignment="Stretch" Margin="0,0,0,8" MinHeight="48" Padding="8,6" Background="#E8EDF4" Foreground="#192B43"/>
-    <Button x:Name="ExitButton" Content="退出" Click="ExitWindow" HorizontalAlignment="Stretch" Margin="0" MinHeight="48" Padding="8,6" Background="#253F5F" Foreground="White"/>
+   <StackPanel Grid.Row="2" Margin="0,4,0,0">
+    <Border Height="1" Background="#31445C" Margin="12,0,12,4"/>
+    <Button x:Name="FeedbackButton" Content="反馈…" Click="OpenFeedback" Style="{StaticResource StepLink}" FontSize="13" Foreground="{StaticResource SidebarSecondaryText}"/>
+    <Button x:Name="BackHomeButton" Content="返回安装方式" Click="BackToBoilerHome" Style="{StaticResource StepLink}" FontSize="13" Foreground="White"/>
+    <Button x:Name="ExitButton" Content="退出" Click="ExitWindow" Style="{StaticResource StepLink}" FontSize="13" Foreground="{StaticResource SidebarSecondaryText}"/>
    </StackPanel>
   </Grid></Border>
   <Grid x:Name="MainContent" Grid.Column="1" Margin="20,16,20,12">

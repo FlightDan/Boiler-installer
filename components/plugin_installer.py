@@ -64,14 +64,61 @@ def validate_decky(root, resources, manifest):
     return binary
 
 
+def deck_owner(root):
+    root = Path(root)
+    account = snapshot(root / 'etc/passwd', maximum=65536)
+    if not account['exists']: raise RuntimeError('Missing target account database')
+    rows = [line.split(':') for line in base64.b64decode(account['data']).decode().splitlines() if line.startswith('deck:')]
+    if len(rows) != 1 or len(rows[0]) != 7 or rows[0][5] != '/home/deck': raise RuntimeError('Expected deck user')
+    uid, gid = int(rows[0][2]), int(rows[0][3])
+    if not (0 < uid < 2**32-1 and 0 < gid < 2**32-1): raise RuntimeError('Expected a non-root deck UID/GID')
+    return uid, gid
+
+
+def prepare_decky_home(root):
+    """Create Decky's writable state before a provider can create theme subdirectories."""
+    uid, gid = deck_owner(root)
+    parent = directory_fd(Path(root) / 'home')
+    try:
+        for name in ('deck', 'homebrew'):
+            created = False
+            try:
+                os.mkdir(name, 0o755, dir_fd=parent)
+                created = True
+            except FileExistsError:
+                pass
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = fd
+            info = os.fstat(fd)
+            if info.st_uid not in (0, uid):
+                raise RuntimeError('Unexpected owner of Decky user directory: ' + name)
+            if (created or name == 'homebrew') and info.st_mode & 0o700 != 0o700:
+                raise RuntimeError('Decky directory lacks owner access: ' + name)
+            if created or (name == 'homebrew' and info.st_uid == 0):
+                os.fchown(fd, uid, gid)
+                os.fsync(fd)
+    finally:
+        os.close(parent)
+    return uid, gid
+
+
+def verify_decky_home(root):
+    uid, _ = deck_owner(root)
+    fd = directory_fd(Path(root) / 'home/deck/homebrew')
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != uid or info.st_mode & 0o700 != 0o700:
+            raise RuntimeError('Deck cannot write to /home/deck/homebrew')
+    finally:
+        os.close(fd)
+
+
 def prepare_user_directories(root):
     """Keep user-writable Decky state apart from privileged executable code."""
     root = Path(root)
-    rows = [line.split(':') for line in (root / 'etc/passwd').read_text().splitlines() if line.startswith('deck:')]
-    if len(rows) != 1 or rows[0][5] != '/home/deck': raise RuntimeError('Expected deck user')
-    uid, gid = int(rows[0][2]), int(rows[0][3])
-    if uid <= 0 or gid <= 0: raise RuntimeError('Deck account cannot be privileged')
-    for relative in ('home/deck/homebrew', 'home/deck/.local', 'home/deck/.local/share', 'home/deck/.local/share/Steam'):
+    uid, gid = prepare_decky_home(root)
+    for relative in ('home/deck/.local', 'home/deck/.local/share', 'home/deck/.local/share/Steam'):
         path = root / relative
         descriptor = directory_fd(path.parent); os.close(descriptor)
         if path.is_symlink(): raise RuntimeError('User state directory cannot be a link')
@@ -333,7 +380,7 @@ class PluginInstaller:
             if activation_state.exists():
                 state = json.loads(activation_state.read_text())
                 targets = state['allowed']
-                owner = prepare_user_directories(self.root)
+                owner = deck_owner(self.root)
                 marker = self.root / 'home/deck/.local/share/Steam/.cef-enable-remote-debugging'
                 errors = ActivationTransaction(journal / 'activation', targets, marker, owner).rollback()
                 if errors: raise RuntimeError('Decky activation restoration conflicts: ' + json.dumps(errors))

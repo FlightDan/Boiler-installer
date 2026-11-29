@@ -777,6 +777,7 @@ internal static class BoilerUiChecks
         || (screen == "img-source" && language == "en-US" && size == WindowSizes[0])
         || (screen == "img-source" && language == "en-US" && size == WindowSizes[2])
         || (screen == "img-source" && language == "zh-CN" && size == WindowSizes[0])
+        || (screen == "custom" && language == "zh-CN" && size == WindowSizes[0])
         || (screen == "custom" && language == "en-US" && size == WindowSizes[2])
         || (screen == "vanilla" && language == "zh-CN" && size == WindowSizes[1])
         || (screen == "imported" && language == "en-US" && size == WindowSizes[0]);

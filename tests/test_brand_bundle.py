@@ -232,6 +232,88 @@ class BrandBundleImportTests(unittest.TestCase):
                 with self.assertRaises(ProtocolError):
                     self.stage()
 
+    def test_multi_brand_bundle_supports_new_brand_and_confines_cross_brand_paths(self):
+        ayaneo_material = self.root / "ayaneo-material"
+        ayaneo_material.mkdir()
+        manifest = package(ayaneo_material)
+        model_id = "device:ayaneo-3"
+        guide = "devices/ayaneo/3.toon"
+        manifest_member = "brands/ayaneo/3/runtime/manifest.json"
+        pkg_bytes = json.dumps(dict(manifest, id=model_id, name={"en": "AYANEO 3", "zh": "AYANEO 3"})).encode()
+        brand_doc = dict(
+            schema_version=1,
+            kind="BoilerBrandBundle",
+            brand="ayaneo",
+            source_repository="FlightDan/Boiler-adaptations",
+            source_commit="b" * 40,
+            models=[dict(id=model_id, guide=guide, manifest=manifest_member,
+                         files=[dict(path="payload/test", member="brands/ayaneo/common/payload")])],
+            unresolved=[],
+        )
+        ayaneo_zip = self.root / "ayaneo.zip"
+        with zipfile.ZipFile(ayaneo_zip, "w") as archive:
+            archive.writestr("brand.toon", decoder().dumps(brand_doc))
+            archive.writestr("brands/ayaneo/common/payload", b"ok")
+            archive.writestr(guide, "schema_version: 1\n")
+            archive.writestr(manifest_member, pkg_bytes)
+        staged = stage_brand(ayaneo_zip, self.root / "staged-ayaneo", developer=True)
+        self.assertTrue(staged["recognized"])
+        self.assertEqual([m["id"] for m in staged["models"]], [model_id])
+        imported = import_brand(staged["directory"], self.root / "imported-ayaneo", model_id,
+                                staged["models"][0]["manifest_sha256"], developer=True)
+        self.assertEqual(imported["package"]["id"], model_id)
+        # Cross-brand payload member (e.g. brands/onexplayer/...) inside an ayaneo bundle must be rejected.
+        bad_doc = dict(brand_doc, models=[dict(id=model_id, guide=guide, manifest=manifest_member,
+                                               files=[dict(path="payload/test", member="brands/onexplayer/common/payload")])])
+        bad_zip = self.root / "bad-ayaneo.zip"
+        with zipfile.ZipFile(bad_zip, "w") as archive:
+            archive.writestr("brand.toon", decoder().dumps(bad_doc))
+            archive.writestr("brands/onexplayer/common/payload", b"ok")
+            archive.writestr(guide, "schema_version: 1\n")
+            archive.writestr(manifest_member, pkg_bytes)
+        with self.assertRaisesRegex(ProtocolError, "outside permitted directories"):
+            stage_brand(bad_zip, self.root / "staged-bad-ayaneo", developer=True)
+
+    def test_prepare_brand_accepts_normal_size_archive_and_binds_single_snapshot(self):
+        import importlib.util
+        from protocol.model_catalog import bundled_model_package, bundled_packages
+        repo_root = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location("prepare_model_bundles", repo_root / "scripts/prepare-model-bundles.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        bundle_root = self.root / "bundle-root"
+        lock_rel = Path("components/model-catalog/lock.json")
+        (bundle_root / lock_rel).parent.mkdir(parents=True, exist_ok=True)
+        lock_bytes = (repo_root / lock_rel).read_bytes()
+        (bundle_root / lock_rel).write_bytes(lock_bytes)
+        for item in json.loads(lock_bytes)["files"]:
+            rel = Path("adaptations") / item["path"]
+            (bundle_root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (bundle_root / rel).write_bytes((repo_root / rel).read_bytes())
+
+        archive_bytes = self.archive.read_bytes()
+        archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+        self.assertLess(len(archive_bytes), module.MAX_ARCHIVE)
+
+        with self.assertRaisesRegex(ProtocolError, "hash mismatch"):
+            module.prepare_brand(bundle_root, self.archive, "0" * 64)
+        self.assertFalse((bundle_root / "cache/model-bundles").exists())
+
+        descriptor = module.prepare_brand(bundle_root, self.archive, archive_sha)
+        self.assertEqual(descriptor["kind"], "LocalTestModelBrandBundle")
+        self.assertEqual(descriptor["archive"]["size"], len(archive_bytes))
+        self.assertEqual(descriptor["archive"]["sha256"], archive_sha)
+        self.assertEqual((bundle_root / "cache/model-bundles/onexplayer.zip").read_bytes(), archive_bytes)
+        self.assertEqual({row["id"] for row in bundled_packages(bundle_root)}, {"device:oxp3", "device:x2-mini"})
+        materialized = bundled_model_package(
+            "device:x2-mini",
+            root=bundle_root,
+            trust_local_test=True,
+            destination=bundle_root / "materialized-x2",
+        )
+        self.assertEqual(materialized["package"]["id"], "device:x2-mini")
+
 
 if __name__ == "__main__":
     unittest.main()

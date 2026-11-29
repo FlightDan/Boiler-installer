@@ -37,8 +37,38 @@ def json_document(raw):
         return result
     return json.loads(raw,object_pairs_hook=pairs,parse_constant=lambda v: (_ for _ in ()).throw(ValueError('Invalid JSON constant')))
 
+_DECODER_CACHE = {}
+
+def _parser_tree_signature(tools):
+    lock_file = tools / 'toon-parser-lock.json'
+    vendor = tools / 'vendor'
+    if (tools.is_symlink() or getattr(tools, 'is_junction', lambda: False)()
+            or lock_file.is_symlink() or not lock_file.is_file()
+            or vendor.is_symlink() or getattr(vendor, 'is_junction', lambda: False)() or not vendor.is_dir()):
+        return None
+    try:
+        lock_stat = lock_file.lstat()
+        rows = [('toon-parser-lock.json', lock_stat.st_size, lock_stat.st_mtime_ns)]
+        for p in vendor.rglob('*'):
+            if p.suffix == '.pyc' or '__pycache__' in p.parts:
+                continue
+            if p.is_symlink() or getattr(p, 'is_junction', lambda: False)():
+                return None
+            if p.is_file():
+                st = p.lstat()
+                rows.append((p.relative_to(vendor).as_posix(), st.st_size, st.st_mtime_ns))
+    except OSError:
+        return None
+    rows.sort()
+    return tuple(rows)
+
 def decoder(tools=None):
     tools = Path(tools) if tools is not None else TOOLS
+    resolved = str(tools.resolve()) if tools.exists() else str(tools)
+    sig = _parser_tree_signature(tools)
+    cached = _DECODER_CACHE.get(resolved)
+    if sig is not None and cached is not None and cached[0] == sig and sys.modules.get('toon_format') is cached[1]:
+        return cached[1]
     lock=json_document((tools/'toon-parser-lock.json').read_bytes())
     require(lock.get('package')=='toon-format' and lock.get('version')=='1.2.0' and lock.get('spec')=='4.4','Unexpected parser lock')
     vendor=tools/'vendor'; sources={}
@@ -65,9 +95,12 @@ def decoder(tools=None):
     finder=Finder(); sys.meta_path.insert(0,finder); sys.path.insert(0,str(vendor))
     try: import toon_format
     finally: sys.meta_path.remove(finder); sys.path.remove(str(vendor))
+    post_sig = _parser_tree_signature(tools)
+    if post_sig is not None:
+        _DECODER_CACHE[resolved] = (post_sig, toon_format)
     return toon_format
 
-def validate_pool(root,expected_catalog_sha256=None):
+def validate_pool(root,expected_catalog_sha256=None,*,_verified_files=False):
     root=Path(root); raw=local(root,'catalog.toon').read_bytes()
     if expected_catalog_sha256 is not None: require(sha(raw)==expected_catalog_sha256,'Catalog hash mismatch')
     toon=decoder(); catalog=toon.loads(raw.decode('utf-8'),strict=True)
@@ -78,8 +111,12 @@ def validate_pool(root,expected_catalog_sha256=None):
     for row in catalog['files']:
         name=relative(row['path']); require(name not in entries,'Duplicate inventory path')
         require(name not in ('catalog.toon','catalog.json'),'Catalog cannot inventory itself')
-        data=local(root,name).read_bytes()
-        require(len(data)==row['size'] and sha(data)==row['sha256'],'Resource inventory mismatch: '+name)
+        member=local(root,name)
+        if _verified_files:
+            require(member.is_file() and member.stat().st_size==row['size'],'Resource inventory mismatch: '+name)
+        else:
+            data=member.read_bytes()
+            require(len(data)==row['size'] and sha(data)==row['sha256'],'Resource inventory mismatch: '+name)
         entries[name]=row
     actual={p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
     require(actual==set(entries)|{'catalog.toon','catalog.json'},'Uninventoried/missing pool members')
@@ -90,14 +127,17 @@ def validate_pool(root,expected_catalog_sha256=None):
         require(resource['id']==ref['id'] and resource['version']==ref['version'] and resource['id'] not in ids,'Resource identity mismatch')
         require(resource.get('kind')=='BoilerResource' and resource.get('schema_version')==1,'Unsupported resource')
         require(not resource.get('hooks') and not resource.get('dynamic_handler'),'Executable/unsupported resource')
+        hdr_checked = False
         if resource['id']=='resource:gamma22-hdr-game':
             from .hdr_contract import validate_contract
             validate_contract(resource)
+            hdr_checked = True
         if resource.get('install',{}).get('kind')=='files-v1':
             require(resource['verify']=={'kind':'sha256-v1'} and resource['restore']=={'kind':'transaction-backup-v1'},'Unsupported lifecycle')
         elif resource.get('install',{}).get('kind')=='gamma22-hdr-game-v1':
-            from .hdr_contract import validate_contract
-            validate_contract(resource)
+            if not hdr_checked:
+                from .hdr_contract import validate_contract
+                validate_contract(resource)
         elif resource.get('install',{}).get('kind')=='intel-g3e-public-cpu-staging-v1':
             from .cpu_contract import validate_contract
             validate_contract(resource)
@@ -132,6 +172,10 @@ def validate_pool(root,expected_catalog_sha256=None):
     return result
 
 def inventory(root):
-    validate_pool(root)
-    root=Path(root)
-    return [dict(path=p.relative_to(root).as_posix(),size=p.stat().st_size,sha256=sha(p.read_bytes())) for p in sorted(root.rglob('*')) if p.is_file()]
+    result = validate_pool(root)
+    root = Path(root)
+    by_path = {row['path']: dict(path=row['path'], size=row['size'], sha256=row['sha256']) for row in result['files']}
+    for meta in ('catalog.toon', 'catalog.json'):
+        raw = local(root, meta).read_bytes()
+        by_path[meta] = dict(path=meta, size=len(raw), sha256=sha(raw))
+    return [by_path[name] for name in sorted(by_path)]

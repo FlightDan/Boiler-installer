@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "BoilerComponentDescriptor",
+  "id": "bluetooth:intel",
+  "name": {
+    "en": "Intel Bluetooth firmware",
+    "zh": "Intel 蓝牙固件"
+  },
+  "category": "wireless",
+  "description": {
+    "en": "Shared Intel Bluetooth firmware for compatible adapters.",
+    "zh": "Intel 蓝牙 通用固件，适用于兼容的无线网卡。"
+  },
+  "applicability": {
+    "note": "Installer evaluates applicability."
+  },
+  "references": [],
+  "installation": {
+    "kind": "installer-option",
+    "group": "repairs",
+    "default": false,
+    "dependencies": []
+  },
+  "tests": []
+}
